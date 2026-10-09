@@ -3079,17 +3079,17 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
             <div className="bg-white border border-slate-200 rounded-3xl p-8 min-h-[400px] flex-1 flex flex-col items-center justify-center relative overflow-hidden shadow-sm">
               <AnimatePresence>
                 {justMastered && (
-                  <motion.div 
-                    initial={{ opacity: 0, scale: 0.5, y: 20 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 1.5 }}
-                    className="absolute top-10 z-20 flex flex-col items-center gap-2"
+                  // Corner toast: never covers the card's word, never blocks the answer buttons
+                  <motion.div
+                    initial={{ opacity: 0, x: -16 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -16 }}
+                    className="absolute top-3 left-3 z-20 max-w-[42%] pointer-events-none flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 bg-emerald-50 border border-emerald-200 rounded-full shadow-sm"
+                    title={`« ${justMastered} » est maîtrisé`}
                   >
-                    <div className="px-4 py-2 bg-emerald-500 text-white rounded-2xl shadow-xl shadow-emerald-200 flex items-center gap-2">
-                      <CheckCircle2 size={20} />
-                      <span className="font-bold uppercase tracking-widest text-sm">Appris !</span>
-                    </div>
-                    <p className="text-xs font-bold text-emerald-600 uppercase tracking-tighter">"{justMastered}" est maîtrisé</p>
+                    <CheckCircle2 size={14} className="text-emerald-500 shrink-0" />
+                    <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-700 shrink-0">Appris</span>
+                    <span className="text-[10px] text-emerald-600 truncate min-w-0">· {justMastered}</span>
                   </motion.div>
                 )}
               </AnimatePresence>
