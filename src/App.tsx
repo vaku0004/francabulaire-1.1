@@ -52,6 +52,14 @@ const STORAGE_KEY = 'mon_francais_vocab';
 // then each successful review advances: 1d -> 3d -> 7d -> 14d -> 30d -> mastered (maintenance 60/120/240/365d).
 // REVIEW_INTERVALS[review_count] = days until the next review after the (count+1)-th success.
 const REVIEW_INTERVALS = [1, 3, 7, 14, 30];
+// Days until the next review once a word has passed `step` reviews; past the ladder,
+// maintenance doubles from 60 days up to a year.
+const stepDays = (step: number) => step < REVIEW_INTERVALS.length
+  ? REVIEW_INTERVALS[step]
+  : Math.min(365, 30 * Math.pow(2, step - (REVIEW_INTERVALS.length - 1)));
+// A lapse drops one rung, and never further up than the 30-day check: a mastered word that
+// was forgotten must pass that check again instead of being re-mastered the next day.
+const lapsedStep = (step: number) => Math.max(0, Math.min(step, REVIEW_INTERVALS.length) - 1);
 const NEW_WORD_FIRST_DELAY = 10 * 60 * 1000; // learning step: first review 10 min after adding
 const DAILY_REVIEW_LIMIT = 50; // Max cards per day
 const DAILY_NEW_LIMIT = 15;    // Max brand-new words introduced per day
@@ -1062,7 +1070,7 @@ Règles importantes :
       return {
         ...w,
         next_review_at: Math.min(w.next_review_at, Date.now() + DAY),
-        review_count: Math.max(0, (w.review_count ?? 0) - 1),
+        review_count: lapsedStep(w.review_count ?? 0),
         status: w.status === 'mastered' ? 'learning' as const : w.status,
         last_grade: newGrade,
       };
@@ -2558,25 +2566,33 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
     }
   }, [reviewQueue, isReviewing, reviewPaused, targetLanguage, sessionQueue.length]);
 
-  // The SRS ladder advances one fixed step per review — 1d → 3d → 7d → 14d → 30d → mastered
-  // (maintenance 60/120/240/365d). Self-assessment does NOT set the interval: it is unreliable,
-  // so its only job is `last_grade`, which routes the word into an activity tier
-  // (forgotten → almost → remembered). The brake lives in the activities: an objectively wrong
-  // answer there knocks the word back down the ladder (see resolveExerciseAnswer).
+  // The SRS ladder: 1d → 3d → 7d → 14d → 30d → mastered (maintenance 60/120/240/365d).
+  // Asymmetric on purpose. "Remembered" can be a careless click, so it never does more than the
+  // one fixed step — self-assessment can't speed a word up. But nobody claims to have forgotten a
+  // word they know, so a miss is trusted: "forgotten" drops a rung and comes back tomorrow,
+  // "almost" repeats the current rung. Either way a word can't become mastered on a miss.
+  // `last_grade` also routes the word into an activity tier (forgotten → almost → remembered).
   const applyGrade = (w: Word, grade: ReviewGrade): Word => {
     const DAY = 1000 * 60 * 60 * 24;
-    let nextReview = Date.now();
-    let status: Word['status'] = 'learning';
-    let reviewCount = w.review_count;
+    const step = w.review_count ?? 0;
+    let reviewCount = step;
+    let days: number;
+    let status: Word['status'];
 
-    if (reviewCount < REVIEW_INTERVALS.length) {
-      nextReview += DAY * REVIEW_INTERVALS[reviewCount];
+    if (grade === 'remembered') {
+      days = stepDays(step);
+      reviewCount = step + 1;
+      status = step >= REVIEW_INTERVALS.length ? 'mastered' : 'learning';
+    } else if (grade === 'almost') {
+      // Same rung again: the interval it was last scheduled with
+      days = step === 0 ? REVIEW_INTERVALS[0] : stepDays(step - 1);
+      status = w.status === 'mastered' ? 'mastered' : 'learning';
     } else {
-      const maintenanceDays = Math.min(365, 30 * Math.pow(2, reviewCount - (REVIEW_INTERVALS.length - 1)));
-      nextReview += DAY * maintenanceDays;
-      status = 'mastered';
+      days = 1;
+      reviewCount = lapsedStep(step);
+      status = 'learning';
     }
-    reviewCount += 1;
+    const nextReview = Date.now() + DAY * days;
 
     if (status === 'mastered' && w.status !== 'mastered') {
       setJustMastered(w.word);
