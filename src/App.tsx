@@ -5,8 +5,6 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { 
-  Plus, 
-  Menu,
   Search, 
   Upload, 
   BookOpen, 
@@ -14,7 +12,6 @@ import {
   AlertCircle, 
   XCircle, 
   ChevronRight,
-  ChevronDown,
   FileText,
   Grid2X2,
   X,
@@ -24,10 +21,6 @@ import {
   RotateCcw,
   Loader2,
   Sparkles,
-  LogIn,
-  LogOut,
-  User as UserIcon,
-  Cloud,
   CloudOff,
   Download,
   RefreshCw,
@@ -36,7 +29,6 @@ import {
   Edit2,
   BarChart3,
   Zap,
-  Clock
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Word, ReviewGrade, CefrLevel, CEFR_LEVELS, Collocation } from './types';
@@ -45,9 +37,21 @@ import { generateContent, describeGeminiError } from "./lib/gemini";
 import { auth, db, googleProvider } from './lib/firebase';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import { doc, setDoc, getDoc, onSnapshot } from 'firebase/firestore';
+import { Activity, AppModel, MemoryState, Page, PAGES } from './components/model';
+import { BottomNav, Footer, Header, QuickRail } from './components/Shell';
+import { btn, Eyebrow, fmt } from './components/ui';
+import HomePage from './components/HomePage';
+import PracticePage from './components/PracticePage';
+import DictionaryPage, { DictionaryModel } from './components/DictionaryPage';
+import StatsPage from './components/StatsPage';
 // Heavy file-parsing libraries (xlsx, mammoth, pdfjs-dist) are lazy-loaded in handleFileUpload
 
 const STORAGE_KEY = 'mon_francais_vocab';
+
+const pageFromHash = (): Page => {
+  const h = window.location.hash.slice(1);
+  return PAGES.find(p => p.id === h)?.id ?? 'accueil';
+};
 // Strict day ladder: a new word is first shown ~10 minutes after being added (learning step),
 // then each successful review advances: 1d -> 3d -> 7d -> 14d -> 30d -> mastered (maintenance 60/120/240/365d).
 // REVIEW_INTERVALS[review_count] = days until the next review after the (count+1)-th success.
@@ -341,6 +345,35 @@ export default function App() {
   // in its bucket, but it must not reappear within the same session
   const sessionSeenIds = React.useRef<Set<string>>(new Set());
 
+  // Pages live in the URL hash, so the browser's back button and bookmarks work
+  const [page, setPage] = useState<Page>(pageFromHash);
+  const go = useCallback((p: Page) => {
+    if (pageFromHash() !== p) window.location.hash = p;
+    else window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+  useEffect(() => {
+    const sync = () => {
+      const p = pageFromHash();
+      setPage(p);
+      window.scrollTo(0, 0);
+      // Leaving the library clears its search, as closing the old window did
+      if (p !== 'anthologie') { setWordListSearchQuery(''); setShowDuplicates(false); }
+    };
+    window.addEventListener('hashchange', sync);
+    return () => window.removeEventListener('hashchange', sync);
+  }, []);
+  // Cmd/Ctrl + K: straight to the dictionary, from anywhere
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'k') return;
+      e.preventDefault();
+      go('dictionnaire');
+      setTimeout(() => (document.getElementById('fr_word_input') as HTMLInputElement | null)?.select(), 80);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [go]);
+
   const [user, setUser] = useState<User | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState(true);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
@@ -583,13 +616,13 @@ Règles importantes :
     setUserAnswers([]);
   }, [targetLanguage]);
 
-  const speak = (text: string) => {
+  const speak = (text: string, rate = 0.85) => {
     if (!text) return;
     window.speechSynthesis.cancel();
 
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'fr-FR';
-    utterance.rate = 0.85;
+    utterance.rate = rate;
 
     // Pick best French voice: prefer Google/Microsoft online voices
     const voices = window.speechSynthesis.getVoices();
@@ -770,8 +803,7 @@ Règles importantes :
     while (active(dayKey(d))) { s++; d.setDate(d.getDate() - 1); }
     return s;
   }, [activityLog, exerciseLog]);
-  const [isStatsModalOpen, setIsStatsModalOpen] = useState(false);
-  const [forecastRange, setForecastRange] = useState<30 | 90 | 180 | 365>(30);
+  const [forecastRange, setForecastRange] = useState<30 | 90 | 180 | 365>(90);
   const [currentReviewIndex, setCurrentReviewIndex] = useState(0);
   const [showTranslation, setShowTranslation] = useState(false);
   // Commit-before-reveal: the learner declares "I know / I don't know" BEFORE seeing the answer,
@@ -780,12 +812,10 @@ Règles importantes :
   const [justMastered, setJustMastered] = useState<string | null>(null);
   
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [bulkText, setBulkText] = useState('');
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
-  const [isWordListModalOpen, setIsWordListModalOpen] = useState(false);
   const [isTextExerciseModalOpen, setIsTextExerciseModalOpen] = useState(false);
   const [isMatchModalOpen, setIsMatchModalOpen] = useState(false);
   // Exercise words organized into 3 tiers (forgotten / almost / remembered), shared by all activities
@@ -1810,18 +1840,12 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
     // Total target = the daily limit, but never less than what's actually available today
     // (reviewed today + what's still queued). Capped at DAILY_REVIEW_LIMIT so it reads "X / 50".
     const totalToday = Math.min(DAILY_REVIEW_LIMIT, reviewedToday + reviewQueue.length);
-    const progress = totalToday > 0 ? (reviewedToday / totalToday) * 100 : 0;
+    // Bonus cards can push the day past its target: the bar stops at full
+    const progress = totalToday > 0 ? Math.min(100, (reviewedToday / totalToday) * 100) : 0;
 
     return { reviewedToday, totalToday, progress };
   }, [words, reviewQueue, targetLanguage]);
 
-  const masteredCount = useMemo(() => words.filter(w => {
-    const matchesLang = targetLanguage === 'Russe' 
-      ? (!w.target_lang || w.target_lang === 'Russe')
-      : (w.target_lang === targetLanguage);
-    return matchesLang && w.status === 'mastered';
-  }).length, [words, targetLanguage]);
-  const isDayComplete = reviewQueue.length === 0 && words.length > 0;
 
   // Where every word sits on the interval ladder, and a day-by-day forecast of the workload ahead.
   // Both are derived from the words themselves (review_count / next_review_at), so they are accurate
@@ -1939,10 +1963,6 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
     setCardCommit(null);
     setReviewPaused(pausedByUser);
   };
-
-  const todayDate = useMemo(() => {
-    return new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
-  }, []);
 
   const searchResult = useMemo(() => {
     if (!searchQuery) return null;
@@ -2533,7 +2553,8 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
       lastFetchedQuery.current = '';
       setIsSearching(false);
       setError(null);
-      setSuggestions([]);
+      // Keep the same array when already empty: a new [] on every run re-rendered the app endlessly
+      setSuggestions(prev => (prev.length ? [] : prev));
       return;
     }
     if (shownResult) {
@@ -2742,8 +2763,108 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
     }
   };
 
+  // ===== View model shared by the pages (see src/components) =====
+  const langWords = useMemo(() => words.filter(inCurrentLang), [words, targetLanguage]);
+
+  // Every word counted once: learned first, then by its last grade. Seen but never graded
+  // (legacy data) counts as fragile, the same default the activities use.
+  const memory = useMemo<MemoryState>(() => {
+    const c = { mastered: 0, remembered: 0, almost: 0, forgotten: 0, fresh: 0 };
+    langWords.forEach(w => {
+      if (w.status === 'mastered') c.mastered++;
+      else if (!w.last_reviewed_at) c.fresh++;
+      else c[w.last_grade ?? 'almost']++;
+    });
+    const seen = langWords.length - c.fresh;
+    return { ...c, total: langWords.length, retention: seen > 0 ? Math.round(((c.mastered + c.remembered) / seen) * 100) : null };
+  }, [langWords]);
+
+  const exportCsv = () => {
+    const esc = (s: string) => `"${(s || '').replace(/"/g, '""')}"`;
+    const header = 'word;translation;gender;example;exampleTranslation;status;review_count;cefr';
+    const rows = words.map(w =>
+    [w.word, w.translation, w.gender || '', w.example || '', w.exampleTranslation || '', w.status, String(w.review_count ?? 0), w.cefr || ''].map(esc).join(';')
+    );
+    const csv = '﻿' + [header, ...rows].join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `francabulaire_${dayKey(new Date())}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  const activities: Activity[] = [
+    { key: 'reverse', title: 'Rappel actif', desc: 'De la traduction au français', icon: Languages, tone: 'bg-lilac text-[#2b2450]', start: () => startReversePractice() },
+    { key: 'match', title: 'Relier les mots', desc: 'Associez chaque mot à son sens', icon: Grid2X2, tone: 'bg-skyblue text-[#17375f]', start: startMatchGame },
+    { key: 'text', title: 'Phrases à compléter', desc: 'Trouvez le mot manquant', icon: FileText, tone: 'bg-coral text-[#531a0e]', start: openTextExercise },
+    { key: 'quiz', title: 'Quiz', desc: 'Choisissez la bonne traduction', icon: CheckCircle2, tone: 'bg-sage text-[#28360d]', start: startQuizGame },
+    { key: 'typing', title: 'Écrivez le mot', desc: 'Tapez le mot français', icon: Keyboard, tone: 'bg-ochre text-[#4d3809]', start: () => startTypingActivity() },
+    { key: 'compose', title: 'Composez une phrase', desc: "L'IA vérifie votre phrase", icon: Edit2, tone: 'bg-mint text-[#153e34]', start: () => startComposeActivity() },
+    { key: 'combo', title: 'Session complète', desc: 'Les 6 activités à la suite, 55 mots', icon: Zap, tone: 'bg-ink text-white', start: startComboSession },
+  ];
+
+  const model: AppModel = {
+    page, go, lang: currentLangObj, isRussian: targetLanguage === 'Russe',
+    words: langWords, streak, memory, daily: dailyStats, overdueCount, heldBackCount,
+    queueLength: reviewQueue.length, activities,
+    review: {
+      active: isReviewing,
+      paused: reviewPaused,
+      word: currentWord,
+      index: currentReviewIndex,
+      length: sessionQueue.length,
+      revealed: showTranslation,
+      commit: cardCommit,
+      justMastered,
+      nextDays: stepDays(currentWord?.review_count ?? 0),
+      answer: (c) => { setCardCommit(c); setShowTranslation(true); },
+      grade: handleReview,
+      pause: () => stopReview(true),
+      resume: () => { setReviewPaused(false); if (!isReviewing && reviewQueue.length > 0) startReview(); },
+      more: () => { setBonusCards(b => b + 20); setReviewPaused(false); },
+      blocked: !!editingWord || !!deletingId || isUploadModalOpen || isInstallModalOpen || isTextExerciseModalOpen
+        || isMatchModalOpen || isReverseModalOpen || isQuizModalOpen || isTypingModalOpen || isComposeModalOpen
+        || isComboSummaryOpen || isTranslationPromptOpen || isTranslatingLibrary,
+    },
+    speak, isSpeaking,
+    withArticle: (w) => getWordWithArticle(w.word, w.gender, w.isPlural),
+    example: (w) => cleanExample(w.example),
+    exampleTranslation: getExampleTranslation,
+    normalize: normalizeWord,
+    stage: wordStage,
+    nextReview: nextReviewLabel,
+    edit: setEditingWord,
+    remove: (id) => handleDeleteWord(id),
+    openImport: () => setIsUploadModalOpen(true),
+    exportCsv, dayKey,
+  };
+
+  const dictionary: DictionaryModel = {
+    query: searchQuery,
+    setQuery: (q) => { setSearchQuery(q); setError(null); setSuggestions([]); lastFetchedQuery.current = ''; },
+    submit: triggerSearch,
+    retry: () => fetchTranslation(searchQuery),
+    searching: isSearching,
+    error, suggestions,
+    accents: showAccents,
+    toggleAccents: () => setShowAccents(v => !v),
+    result: shownResult,
+    draft: shownDraft ? {
+      state: shownDraft.state === 'pending' ? 'pending' : 'skipped',
+      secondsLeft: Math.max(0, Math.ceil((shownDraft.deadline - nowTick) / 1000)),
+    } : null,
+    addDraft: addDraftNow,
+    skipDraft,
+    loadingPhrases: isLoadingCollocations,
+    morePhrases: () => { if (shownResult) fetchCollocations(shownResult); },
+    isPhraseSaved: (c) => savedCollocations.has(normalizeWord(c.phrase)) || words.some(w => normalizeWord(w.word) === normalizeWord(c.phrase)),
+    savePhrase: (c) => { if (shownResult) saveCollocation(c, shownResult); },
+    openInLibrary: (w) => { setWordListSearchQuery(w.word); go('anthologie'); },
+  };
+
   return (
-    <div className="min-h-screen bg-[#FDFCFB] text-slate-900 font-sans selection:bg-indigo-100">
+    <div className="min-h-screen bg-paper text-ink font-sans selection:bg-apricot-pale">
       {/* Error Notifications */}
       <AnimatePresence>
         {syncError && (
@@ -2773,1443 +2894,65 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
         )}
       </AnimatePresence>
 
-      {/* Header */}
-      <header className="border-b border-slate-200 bg-white/80 backdrop-blur-md sticky top-0 z-10">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center text-white shadow-lg shadow-indigo-200">
-              <Languages size={24} />
-            </div>
-            <div>
-              <h1 className="text-xl font-bold tracking-tight text-slate-900">Francabulaire</h1>
-              <div className="flex items-center gap-2">
-                <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Apprendre et mémoriser</p>
-              </div>
-            </div>
-          </div>
-          
-          <div className="hidden md:flex items-center gap-8 text-sm font-medium text-slate-600">
-            <div className="flex flex-col gap-1.5 w-48">
-              <div className="flex justify-between text-[10px] font-bold uppercase tracking-tighter">
-                <span className="text-slate-400">Progression Quotidienne</span>
-                <span className="flex items-center gap-2">
-                  {overdueCount > 0 && <span className="text-red-500" title={`${overdueCount} révisions en retard — les nouveaux mots attendent que ce retard soit rattrapé`}>⏰ {overdueCount}</span>}
-                  {streak > 0 && <span className="text-orange-500" title={`${streak} jours d'affilée`}>🔥 {streak}</span>}
-                  <span className="text-indigo-600">{dailyStats.reviewedToday} / {dailyStats.totalToday}</span>
-                </span>
-              </div>
-              <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
-                <motion.div 
-                  initial={false}
-                  animate={{ width: `${dailyStats.progress}%` }}
-                  className="h-full bg-indigo-500 rounded-full"
-                />
-              </div>
-            </div>
+      <Header
+        m={model}
+        account={{
+          name: user?.displayName ?? null,
+          signedIn: !!user,
+          busy: isLoggingIn,
+          syncing: isSyncing,
+          error: error && (error.includes('connexion') || error.includes('Firebase')) ? error : null,
+          login: handleLogin,
+          logout: handleLogout,
+        }}
+      />
 
-            <div className="flex items-center gap-6">
-              <button 
-                onClick={() => setIsWordListModalOpen(true)}
-                className="flex flex-col items-end hover:bg-slate-50 p-1 px-2 rounded-lg transition-colors"
-              >
-                <span className="text-slate-400 text-[10px] uppercase tracking-widest">Total mots</span>
-                <span className="text-slate-900 font-bold">{words.length}</span>
-              </button>
-              <div className="flex flex-col items-end">
-                <span className="text-slate-400 text-[10px] uppercase tracking-widest">Appris</span>
-                <span className="text-emerald-600 font-bold">{masteredCount}</span>
-              </div>
-            </div>
-            <div className="h-8 w-px bg-slate-200" />
-
-            <button 
-              onClick={() => setIsUploadModalOpen(true)}
-              className="flex items-center gap-2 px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl hover:bg-white hover:border-indigo-300 hover:text-indigo-600 transition-all text-xs font-bold uppercase tracking-tight"
-            >
-              <Upload size={16} />
-              Importer
-            </button>
-
-            <div className="h-8 w-px bg-slate-200" />
-
-            <div className="relative group">
-              {user ? (
-                <div className="flex items-center gap-3">
-                  <div className="flex flex-col items-end">
-                    <span className="text-[10px] text-slate-400 uppercase font-bold tracking-widest">Connecté</span>
-                    <span className="text-xs font-bold text-slate-700">{user.displayName}</span>
-                  </div>
-                  <div className="relative">
-                    <button 
-                      onClick={handleLogout}
-                      className="w-10 h-10 bg-indigo-50 text-indigo-600 rounded-full flex items-center justify-center hover:bg-red-50 hover:text-red-500 transition-all border border-indigo-100 hover:border-red-100"
-                      title="Se déconnecter"
-                    >
-                      <UserIcon size={20} />
-                    </button>
-                    <div className="absolute -bottom-1 -right-1">
-                      {isSyncing ? (
-                        <div className="w-4 h-4 bg-white rounded-full flex items-center justify-center shadow-sm">
-                          <Cloud className="text-indigo-400 animate-pulse" size={10} />
-                        </div>
-                      ) : (
-                        <div className="w-4 h-4 bg-white rounded-full flex items-center justify-center shadow-sm">
-                          <Cloud className="text-emerald-500" size={10} />
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <button 
-                  onClick={handleLogin}
-                  disabled={isLoggingIn}
-                  className="w-10 h-10 bg-white border border-slate-200 rounded-full flex items-center justify-center hover:border-indigo-300 hover:text-indigo-600 transition-all disabled:opacity-50"
-                  title="Se connecter"
-                >
-                  {isLoggingIn ? (
-                    <Loader2 size={20} className="animate-spin" />
-                  ) : (
-                    <UserIcon size={20} />
-                  )}
-                </button>
-              )}
-              
-              {error && (error.includes("connexion") || error.includes("Firebase")) && (
-                <div className="absolute top-full mt-2 right-0 w-64 p-3 bg-red-50 border border-red-100 rounded-xl shadow-xl z-50">
-                  <p className="text-[10px] text-red-600 font-bold leading-tight">{error}</p>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Mobile Menu Toggle */}
-          <div className="md:hidden flex items-center gap-4">
-            {user && (
-              <div className="relative">
-                <div className="w-8 h-8 bg-indigo-50 text-indigo-600 rounded-full flex items-center justify-center border border-indigo-100">
-                  <UserIcon size={16} />
-                </div>
-                <div className="absolute -bottom-1 -right-1">
-                  <Cloud className={isSyncing ? "text-indigo-400 animate-pulse" : "text-emerald-500"} size={8} />
-                </div>
-              </div>
-            )}
-            <button 
-              onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-              className="p-2 text-slate-600 hover:bg-slate-50 rounded-lg transition-all"
-            >
-              {isMobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
-            </button>
-          </div>
-        </div>
-
-        {/* Mobile Menu */}
-        <AnimatePresence>
-          {isMobileMenuOpen && (
-            <motion.div 
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: 'auto', opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              className="md:hidden border-t border-slate-100 bg-white overflow-hidden"
-            >
-              <div className="px-6 py-6 space-y-6">
-                <div className="grid grid-cols-2 gap-4">
-                  <button 
-                    onClick={() => {
-                      setIsMobileMenuOpen(false);
-                      setIsWordListModalOpen(true);
-                    }}
-                    className="bg-slate-50 p-3 rounded-2xl text-left hover:bg-slate-100 transition-colors"
-                  >
-                    <span className="text-slate-400 text-[10px] uppercase tracking-widest block mb-1">Total mots</span>
-                    <span className="text-slate-900 font-bold text-lg">{words.length}</span>
-                  </button>
-                  <div className="bg-emerald-50 p-3 rounded-2xl">
-                    <span className="text-slate-400 text-[10px] uppercase tracking-widest block mb-1">Appris</span>
-                    <span className="text-emerald-600 font-bold text-lg">{masteredCount}</span>
-                  </div>
-                </div>
-
-                <div className="space-y-3">
-                  <div className="flex justify-between text-[10px] font-bold uppercase tracking-tighter">
-                    <span className="text-slate-400">Progression Quotidienne</span>
-                    <span className="text-indigo-600">{dailyStats.reviewedToday} / {dailyStats.totalToday}</span>
-                  </div>
-                  <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
-                    <motion.div 
-                      initial={false}
-                      animate={{ width: `${dailyStats.progress}%` }}
-                      className="h-full bg-indigo-500 rounded-full"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-3 pt-2">
-                  <button 
-                    onClick={() => {
-                      setIsUploadModalOpen(true);
-                      setIsMobileMenuOpen(false);
-                    }}
-                    className="flex items-center justify-center gap-2 w-full py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold uppercase tracking-tight"
-                  >
-                    <Upload size={18} />
-                    Importer
-                  </button>
-                  
-                  {user ? (
-                    <button 
-                      onClick={() => {
-                        handleLogout();
-                        setIsMobileMenuOpen(false);
-                      }}
-                      className="flex items-center justify-center gap-2 w-full py-3 bg-red-50 text-red-600 border border-red-100 rounded-xl text-sm font-bold uppercase tracking-tight"
-                    >
-                      <LogOut size={18} />
-                      Se déconnecter
-                    </button>
-                  ) : (
-                    <button 
-                      onClick={() => {
-                        handleLogin();
-                        setIsMobileMenuOpen(false);
-                      }}
-                      className="flex items-center justify-center gap-2 w-full py-3 bg-indigo-600 text-white rounded-xl text-sm font-bold uppercase tracking-tight"
-                    >
-                      <LogIn size={18} />
-                      Se connecter
-                    </button>
-                  )}
-
-                </div>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </header>
-
-      <main className="max-w-7xl mx-auto px-6 py-8">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:items-stretch">
-
-          {/* Right Section: Flashcards (dictionary is on the left) */}
-          <section id="flashcards-section" className="order-2 lg:col-span-7 space-y-6 flex flex-col">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold flex items-center gap-2">
-                <RotateCcw size={18} className="text-indigo-600" />
-                Révision
-              </h2>
-              {isReviewing && (
-                <div className="flex items-center gap-3">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-                    {currentReviewIndex + 1} / {sessionQueue.length}
-                  </span>
-                  <button
-                    onClick={() => stopReview(true)}
-                    className="px-3 py-1.5 bg-slate-100 text-slate-600 rounded-lg text-xs font-bold uppercase tracking-tight hover:bg-slate-200 transition-colors"
-                  >
-                    Arrêter
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Activity buttons (mobile row) */}
-            <div className="flex lg:hidden items-center justify-center gap-3">
-              <button onClick={startReversePractice} className="w-11 h-11 bg-white border-2 border-purple-100 text-purple-500 rounded-xl flex items-center justify-center shadow-sm active:scale-95 transition-all" title="Rappel actif">
-                <Languages size={20} />
-              </button>
-              <button onClick={startMatchGame} className="w-11 h-11 bg-white border-2 border-indigo-100 text-indigo-500 rounded-xl flex items-center justify-center shadow-sm active:scale-95 transition-all" title="Relier les mots">
-                <Grid2X2 size={20} />
-              </button>
-              <button onClick={openTextExercise} className="w-11 h-11 bg-white border-2 border-indigo-100 text-indigo-500 rounded-xl flex items-center justify-center shadow-sm active:scale-95 transition-all" title="Phrases à compléter">
-                <FileText size={20} />
-              </button>
-              <button onClick={startQuizGame} className="w-11 h-11 bg-white border-2 border-emerald-100 text-emerald-500 rounded-xl flex items-center justify-center shadow-sm active:scale-95 transition-all" title="Quiz">
-                <CheckCircle2 size={20} />
-              </button>
-              <button onClick={startTypingActivity} className="w-11 h-11 bg-white border-2 border-amber-100 text-amber-500 rounded-xl flex items-center justify-center shadow-sm active:scale-95 transition-all" title="Écrivez le mot">
-                <Keyboard size={20} />
-              </button>
-              <button onClick={startComposeActivity} className="w-11 h-11 bg-white border-2 border-rose-100 text-rose-500 rounded-xl flex items-center justify-center shadow-sm active:scale-95 transition-all" title="Composez une phrase">
-                <Edit2 size={20} />
-              </button>
-              <button onClick={startComboSession} className="w-11 h-11 bg-gradient-to-br from-indigo-500 to-purple-500 text-white rounded-xl flex items-center justify-center shadow-sm active:scale-95 transition-all" title="Session complète : les 6 activités à la suite">
-                <Zap size={20} />
-              </button>
-            </div>
-
-            <div className="relative flex-1 flex">
-              {/* Activity bookmark tabs (desktop) */}
-              <div className="hidden lg:flex flex-col gap-2 absolute top-1/2 -translate-y-1/2 right-0 translate-x-1/2 z-20">
-                <button
-                  onClick={startReversePractice}
-                  className="w-11 h-11 bg-white border-2 border-purple-100 text-purple-500 rounded-xl flex items-center justify-center shadow-md hover:bg-purple-50 hover:border-purple-300 hover:scale-105 transition-all active:scale-95"
-                  title="Rappel actif : traduction → français"
-                >
-                  <Languages size={20} />
-                </button>
-                <button
-                  onClick={startMatchGame}
-                  className="w-11 h-11 bg-white border-2 border-indigo-100 text-indigo-500 rounded-xl flex items-center justify-center shadow-md hover:bg-indigo-50 hover:border-indigo-300 hover:scale-105 transition-all active:scale-95"
-                  title="Relier les mots"
-                >
-                  <Grid2X2 size={20} />
-                </button>
-                <button
-                  onClick={openTextExercise}
-                  className="w-11 h-11 bg-white border-2 border-indigo-100 text-indigo-500 rounded-xl flex items-center justify-center shadow-md hover:bg-indigo-50 hover:border-indigo-300 hover:scale-105 transition-all active:scale-95"
-                  title="Phrases à compléter"
-                >
-                  <FileText size={20} />
-                </button>
-                <button
-                  onClick={startQuizGame}
-                  className="w-11 h-11 bg-white border-2 border-emerald-100 text-emerald-500 rounded-xl flex items-center justify-center shadow-md hover:bg-emerald-50 hover:border-emerald-300 hover:scale-105 transition-all active:scale-95"
-                  title="Quiz : choisissez la bonne traduction"
-                >
-                  <CheckCircle2 size={20} />
-                </button>
-                <button
-                  onClick={startTypingActivity}
-                  className="w-11 h-11 bg-white border-2 border-amber-100 text-amber-500 rounded-xl flex items-center justify-center shadow-md hover:bg-amber-50 hover:border-amber-300 hover:scale-105 transition-all active:scale-95"
-                  title="Écrivez le mot : tapez le mot français"
-                >
-                  <Keyboard size={20} />
-                </button>
-                <button
-                  onClick={startComposeActivity}
-                  className="w-11 h-11 bg-white border-2 border-rose-100 text-rose-500 rounded-xl flex items-center justify-center shadow-md hover:bg-rose-50 hover:border-rose-300 hover:scale-105 transition-all active:scale-95"
-                  title="Composez une phrase avec le mot — l'IA vérifie"
-                >
-                  <Edit2 size={20} />
-                </button>
-                <button
-                  onClick={startComboSession}
-                  className="w-11 h-11 bg-gradient-to-br from-indigo-500 to-purple-500 text-white rounded-xl flex items-center justify-center shadow-md hover:scale-105 transition-all active:scale-95"
-                  title="Session complète : les 6 activités à la suite (55 mots)"
-                >
-                  <Zap size={20} />
-                </button>
-              </div>
-
-            <div className="bg-white border border-slate-200 rounded-3xl p-8 min-h-[400px] flex-1 flex flex-col items-center justify-center relative overflow-hidden shadow-sm">
-              <AnimatePresence>
-                {justMastered && (
-                  // Corner toast: never covers the card's word, never blocks the answer buttons
-                  <motion.div
-                    initial={{ opacity: 0, x: -16 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -16 }}
-                    className="absolute top-3 left-3 z-20 max-w-[42%] pointer-events-none flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 bg-emerald-50 border border-emerald-200 rounded-full shadow-sm"
-                    title={`« ${justMastered} » est maîtrisé`}
-                  >
-                    <CheckCircle2 size={14} className="text-emerald-500 shrink-0" />
-                    <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-700 shrink-0">Appris</span>
-                    <span className="text-[10px] text-emerald-600 truncate min-w-0">· {justMastered}</span>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              <AnimatePresence mode="wait">
-                {!isReviewing ? (
-                  <motion.div 
-                    key="idle"
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -10 }}
-                    className="text-center space-y-4"
-                  >
-                    <div className="w-20 h-20 bg-slate-50 rounded-full flex items-center justify-center mx-auto text-slate-300">
-                      <BookOpen size={40} />
-                    </div>
-                    <div>
-                      <h3 className="text-xl font-bold text-slate-800">Prêt pour aujourd'hui ?</h3>
-                      <p className="text-slate-500 max-w-xs mx-auto mt-2">
-                        {reviewQueue.length > 0
-                          ? `Vous avez ${reviewQueue.length} mots qui attendent d'être révisés.`
-                          : "Excellent ! Vous avez révisé tous vos mots pour le moment."}
-                      </p>
-                    </div>
-                    {reviewPaused && reviewQueue.length > 0 && (
-                      <button
-                        onClick={() => setReviewPaused(false)}
-                        className="px-8 py-3 bg-indigo-600 text-white rounded-2xl font-bold text-sm uppercase tracking-widest hover:bg-indigo-700 transition-all shadow-lg shadow-indigo-100 flex items-center gap-2 mx-auto"
-                      >
-                        <RotateCcw size={16} />
-                        Reprendre la révision
-                      </button>
-                    )}
-
-                    {/* Daily limit reached but more words are waiting — let the learner go past it */}
-                    {reviewQueue.length === 0 && heldBackCount > 0 && (
-                      <div className="space-y-2">
-                        <button
-                          onClick={() => { setBonusCards(b => b + 20); setReviewPaused(false); }}
-                          className="px-8 py-3 bg-indigo-600 text-white rounded-2xl font-bold text-sm uppercase tracking-widest hover:bg-indigo-700 transition-all shadow-lg shadow-indigo-100 flex items-center gap-2 mx-auto"
-                        >
-                          <Plus size={16} />
-                          Encore {Math.min(20, heldBackCount)} cartes
-                        </button>
-                        <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
-                          Limite du jour atteinte — {heldBackCount} mots attendent encore.
-                        </p>
-                      </div>
-                    )}
-                  </motion.div>
-                ) : (
-                  <motion.div 
-                    key={currentWord?.id}
-                    initial={{ opacity: 0, scale: 0.95 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 1.05 }}
-                    className="w-full flex flex-col items-center gap-8"
-                  >
-                    <div className="text-center space-y-4">
-                      <div className="flex items-center justify-center gap-2">
-                        <span className="px-3 py-1 bg-indigo-50 text-indigo-600 text-[10px] font-bold uppercase tracking-widest rounded-full">
-                          Mot {currentReviewIndex + 1} sur {sessionQueue.length}
-                        </span>
-                        {(currentWord?.review_count ?? 0) >= 2 && (
-                          <span className="px-3 py-1 bg-purple-50 text-purple-600 text-[10px] font-bold uppercase tracking-widest rounded-full" title="Rappel actif : retrouvez le mot français">
-                            {currentLangObj.flag} → 🇫🇷
-                          </span>
-                        )}
-                      </div>
-                        <div className="flex items-center justify-center gap-4">
-                          <h3 className="text-3xl sm:text-4xl md:text-5xl font-black text-slate-900 tracking-tight break-words">
-                            {(currentWord?.review_count ?? 0) >= 2
-                              ? currentWord?.translation
-                              : getWordWithArticle(currentWord?.word || '', currentWord?.gender, currentWord?.isPlural)}
-                          </h3>
-                          <div className="flex flex-col gap-2">
-                            {((currentWord?.review_count ?? 0) < 2 || showTranslation) && (
-                              <button
-                                onClick={() => speak(currentWord?.word || '')}
-                                className={`p-2 rounded-full transition-all ${
-                                  isSpeaking
-                                    ? 'bg-indigo-600 text-white scale-110 shadow-lg shadow-indigo-200'
-                                    : 'bg-indigo-50 text-indigo-600 hover:bg-indigo-100'
-                                }`}
-                                title="Écouter la prononciation"
-                              >
-                                <Volume2 size={24} className={isSpeaking ? 'animate-pulse' : ''} />
-                              </button>
-                            )}
-                            <div className="flex flex-col gap-1">
-                              {((currentWord?.review_count ?? 0) < 2 || showTranslation) && (
-                                <>
-                                  {currentWord?.gender && currentWord.gender !== 'none' && (
-                                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase text-center ${
-                                      currentWord.gender === 'm' ? 'bg-blue-100 text-blue-600' : 'bg-pink-100 text-pink-600'
-                                    }`}>
-                                      {currentWord.gender === 'm' ? 'masc' : 'fém'}
-                                    </span>
-                                  )}
-                                  {currentWord?.infinitive && (
-                                    <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase text-center bg-purple-100 text-purple-600">
-                                      Verbe
-                                    </span>
-                                  )}
-                                </>
-                              )}
-                              {currentWord?.cefr && (
-                                <span title="Niveau CECRL" className={`px-2 py-0.5 rounded text-[10px] font-bold text-center ${CEFR_BADGE[currentWord.cefr]}`}>
-                                  {currentWord.cefr}
-                                </span>
-                              )}
-                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase text-center ${
-                                currentWord?.status === 'mastered' ? 'bg-emerald-100 text-emerald-600' : 'bg-amber-100 text-amber-600'
-                              }`}>
-                                {currentWord?.status === 'mastered' ? 'Appris' : 'En cours'}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      {currentWord?.example && ((currentWord?.review_count ?? 0) < 2 || showTranslation) && (
-                        <div className="space-y-1">
-                          <p className="text-slate-500 italic text-base sm:text-lg max-w-md inline-flex items-start gap-1.5">
-                            <span>"{cleanExample(currentWord.example)}"</span>
-                            <button
-                              onClick={() => speak(cleanExample(currentWord.example))}
-                              className="p-1 mt-0.5 text-indigo-300 hover:text-indigo-600 transition-colors shrink-0"
-                              title="Écouter la phrase"
-                            >
-                              <Volume2 size={16} />
-                            </button>
-                          </p>
-                          {currentWord?.infinitive && normalizeWord(currentWord.infinitive) !== normalizeWord(currentWord.word) && (
-                            <p className="text-indigo-500/40 text-[10px] font-bold mt-1 uppercase tracking-tighter">
-                              inf — {currentWord.infinitive}
-                            </p>
-                          )}
-                          {showTranslation && getExampleTranslation(currentWord) && (
-                            <motion.p
-                              initial={{ opacity: 0 }}
-                              animate={{ opacity: 1 }}
-                              className="text-indigo-400/60 text-xs italic"
-                            >
-                              ({getExampleTranslation(currentWord)})
-                            </motion.p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="w-full max-w-sm space-y-6">
-                      <div
-                        className={`p-6 border-2 border-dashed rounded-2xl text-center transition-all ${
-                          showTranslation
-                            ? 'border-indigo-200 bg-indigo-50/30'
-                            : 'border-slate-200 bg-slate-50/50'
-                        }`}
-                      >
-                        {showTranslation ? (
-                          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-                            <p className="text-xs text-indigo-400 uppercase font-bold tracking-widest mb-1">
-                              {(currentWord?.review_count ?? 0) >= 2 ? 'En français' : 'Traduction'}
-                            </p>
-                            <p className="text-xl sm:text-2xl font-bold text-indigo-600">
-                              {(currentWord?.review_count ?? 0) >= 2
-                                ? getWordWithArticle(currentWord?.word || '', currentWord?.gender, currentWord?.isPlural)
-                                : currentWord?.translation}
-                            </p>
-                            {currentWord?.infinitive && (
-                              <motion.div
-                                initial={{ opacity: 0, y: 5 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                className="mt-2 pt-2 border-t border-indigo-100/50"
-                              >
-                                <p className="text-[10px] text-indigo-400 uppercase font-bold tracking-widest mb-0.5">Infinitif</p>
-                                <p className="text-sm font-medium text-indigo-500">
-                                  {currentWord.infinitive}
-                                  {currentWord.infinitiveTranslation && (
-                                    <span className="text-indigo-400/70 font-normal italic ml-1.5">
-                                      ({currentWord.infinitiveTranslation})
-                                    </span>
-                                  )}
-                                </p>
-                              </motion.div>
-                            )}
-                          </motion.div>
-                        ) : (
-                          <p className="text-slate-400 font-medium">
-                            Rappelez-vous la réponse, puis répondez ci-dessous
-                          </p>
-                        )}
-                      </div>
-
-                      {/* Step 1 — commit BEFORE seeing the answer */}
-                      {!showTranslation && (
-                        <motion.div
-                          initial={{ opacity: 0, y: 10 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          className="space-y-3"
-                        >
-                          <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center">
-                            {(currentWord?.review_count ?? 0) >= 2 ? 'Connaissez-vous le mot français ?' : 'Connaissez-vous la traduction ?'}
-                          </p>
-                          <div className="grid grid-cols-2 gap-3">
-                            <button
-                              onClick={() => { setCardCommit('unknown'); setShowTranslation(true); }}
-                              className="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-red-100 hover:bg-red-50 hover:border-red-300 transition-colors group"
-                            >
-                              <XCircle className="text-red-400 group-hover:text-red-500" size={26} />
-                              <span className="text-[10px] font-bold uppercase text-red-500">Je ne sais pas</span>
-                            </button>
-                            <button
-                              onClick={() => { setCardCommit('known'); setShowTranslation(true); }}
-                              className="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-emerald-100 hover:bg-emerald-50 hover:border-emerald-300 transition-colors group"
-                            >
-                              <CheckCircle2 className="text-emerald-400 group-hover:text-emerald-500" size={26} />
-                              <span className="text-[10px] font-bold uppercase text-emerald-600">Je sais</span>
-                            </button>
-                          </div>
-                        </motion.div>
-                      )}
-
-                      {/* Step 2 — verify the commitment against the revealed answer */}
-                      {showTranslation && cardCommit === 'known' && (
-                        <motion.div
-                          initial={{ opacity: 0, y: 10 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          className="space-y-3"
-                        >
-                          <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center">
-                            Votre réponse était-elle juste ?
-                          </p>
-                          <div className="grid grid-cols-3 gap-3">
-                            <button
-                              onClick={() => handleReview('forgotten')}
-                              className="flex flex-col items-center gap-2 p-3 rounded-xl border border-red-100 hover:bg-red-50 transition-colors group"
-                            >
-                              <XCircle className="text-red-400 group-hover:text-red-500" size={24} />
-                              <span className="text-[10px] font-bold uppercase text-red-500">Non</span>
-                            </button>
-                            <button
-                              onClick={() => handleReview('almost')}
-                              className="flex flex-col items-center gap-2 p-3 rounded-xl border border-amber-100 hover:bg-amber-50 transition-colors group"
-                            >
-                              <AlertCircle className="text-amber-400 group-hover:text-amber-500" size={24} />
-                              <span className="text-[10px] font-bold uppercase text-amber-600">Presque</span>
-                            </button>
-                            <button
-                              onClick={() => handleReview('remembered')}
-                              className="flex flex-col items-center gap-2 p-3 rounded-xl border border-emerald-100 hover:bg-emerald-50 transition-colors group"
-                            >
-                              <CheckCircle2 className="text-emerald-400 group-hover:text-emerald-500" size={24} />
-                              <span className="text-[10px] font-bold uppercase text-emerald-600">Oui, exact</span>
-                            </button>
-                          </div>
-                        </motion.div>
-                      )}
-
-                      {/* Committed "I don't know" — no self-grading needed, it's already an honest miss */}
-                      {showTranslation && cardCommit === 'unknown' && (
-                        <motion.button
-                          initial={{ opacity: 0, y: 10 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          onClick={() => handleReview('forgotten')}
-                          className="w-full py-4 bg-indigo-600 text-white rounded-2xl font-bold text-sm uppercase tracking-widest hover:bg-indigo-700 active:scale-[0.98] transition-all shadow-lg shadow-indigo-100 flex items-center justify-center gap-2"
-                        >
-                          <ChevronRight size={18} />
-                          Mot suivant
-                        </motion.button>
-                      )}
-                    </div>
-                    
-                    <div className="absolute top-4 right-4 flex items-center gap-2">
-                      <button 
-                        onClick={() => setEditingWord(currentWord)}
-                        className="p-1 text-slate-300 hover:text-indigo-500 transition-colors"
-                        title="Modifier ce mot"
-                      >
-                        <Edit2 size={18} />
-                      </button>
-                      <button 
-                        onClick={() => {
-                          if (currentWord) {
-                            handleDeleteWord(currentWord.id);
-                          }
-                        }}
-                        className="p-1 text-slate-300 hover:text-red-500 transition-colors"
-                        title="Supprimer ce mot de la base"
-                      >
-                        <X size={20} />
-                      </button>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-            </div>
-          </section>
-
-          {/* Left Section: Dictionary */}
-          <section id="dictionary-section" className="order-1 lg:col-span-5 space-y-6 flex flex-col">
-            <h2 className="text-lg font-semibold flex items-center gap-2">
-              <Search size={18} className="text-indigo-600" />
-              Dictionnaire Intelligent
-            </h2>
-
-            <div className="bg-gradient-to-br from-indigo-50 via-white to-purple-50 border-2 border-indigo-200 rounded-3xl p-6 shadow-md shadow-indigo-100/50 space-y-6 flex-1 flex flex-col">
-              <div className="space-y-3">
-                <AnimatePresence>
-                  {showAccents && (
-                    <motion.div 
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      className="overflow-hidden"
-                    >
-                      <div className="flex flex-wrap gap-1.5 pb-2">
-                        {['é', 'à', 'è', 'ù', 'â', 'ê', 'î', 'ô', 'û', 'ë', 'ï', 'ü', 'ç', 'œ'].map(char => (
-                          <button
-                            key={char}
-                            onClick={() => setSearchQuery(prev => prev + char)}
-                            className="w-8 h-8 flex items-center justify-center bg-slate-50 border border-slate-200 rounded-lg text-sm font-bold text-slate-600 hover:bg-indigo-50 hover:border-indigo-200 hover:text-indigo-600 transition-all"
-                          >
-                            {char}
-                          </button>
-                        ))}
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-                
-                <div className="relative">
-                  <input
-                    id="fr_word_input"
-                    type="text"
-                    placeholder={`Mot français ou ${currentLangObj.name.toLowerCase()}...`}
-                    value={searchQuery}
-                    onChange={(e) => {
-                      setSearchQuery(e.target.value);
-                      setError(null);
-                      setSuggestions([]);
-                      lastFetchedQuery.current = '';
-                    }}
-                    onKeyDown={(e) => e.key === 'Enter' && triggerSearch()}
-                    className="w-full pl-12 pr-24 py-4 bg-white border-2 border-indigo-500 rounded-2xl shadow-lg shadow-indigo-300/50 focus:ring-4 focus:ring-indigo-300/60 focus:border-indigo-600 outline-none transition-all font-semibold text-base placeholder:text-slate-400 placeholder:font-normal"
-                  />
-                  <button
-                    onClick={triggerSearch}
-                    className="absolute left-4 top-1/2 -translate-y-1/2 text-indigo-500 hover:text-indigo-700 transition-colors"
-                    title="Rechercher"
-                  >
-                    <Search size={20} />
-                  </button>
-                  
-                  <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                    <button 
-                      onClick={() => setShowAccents(!showAccents)}
-                      className={`p-1.5 rounded-lg transition-colors ${showAccents ? 'bg-indigo-100 text-indigo-600' : 'text-slate-400 hover:bg-slate-100'}`}
-                      title="Clavier d'accents"
-                    >
-                      <Keyboard size={18} />
-                    </button>
-                    
-                    {searchQuery && !isSearching && (
-                      <button 
-                        onClick={() => setSearchQuery('')}
-                        className="p-1.5 text-slate-300 hover:text-slate-500 transition-colors"
-                      >
-                        <X size={16} />
-                      </button>
-                    )}
-                    
-                    {isSearching && (
-                      <div className="p-1.5 text-indigo-400">
-                        <Loader2 className="animate-spin" size={18} />
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <AnimatePresence mode="wait">
-                {shownResult ? (
-                  <motion.div 
-                    key="result"
-                    initial={{ opacity: 0, y: 5 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -5 }}
-                    className="p-4 bg-indigo-50/50 rounded-2xl border border-indigo-100 space-y-3"
-                  >
-                    {shownDraft && (
-                      <div className="flex items-center justify-between gap-2 flex-wrap px-3 py-2 rounded-xl bg-white border border-indigo-100">
-                        {shownDraft.state === 'pending' ? (
-                          <>
-                            <span className="text-[10px] text-slate-500 leading-snug flex items-center gap-1.5 min-w-0">
-                              <Clock size={12} className="text-indigo-400 shrink-0" />
-                              <span>
-                                Ajouté à la base dans <b className="text-indigo-600 tabular-nums">{Math.max(0, Math.ceil((shownDraft.deadline - nowTick) / 1000))} s</b>
-                                {(shownResult.collocations?.length ?? 0) > 0 && ' — ou choisissez une expression ci-dessous'}
-                              </span>
-                            </span>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <button
-                                onClick={addDraftNow}
-                                className="px-2.5 py-1 bg-indigo-600 text-white rounded-lg text-[9px] font-bold uppercase tracking-widest hover:bg-indigo-700 transition-colors"
-                              >
-                                Ajouter
-                              </button>
-                              <button
-                                onClick={skipDraft}
-                                className="px-2.5 py-1 bg-white border border-slate-200 text-slate-500 rounded-lg text-[9px] font-bold uppercase tracking-widest hover:bg-slate-50 transition-colors"
-                              >
-                                Ne pas ajouter
-                              </button>
-                            </div>
-                          </>
-                        ) : (
-                          <>
-                            <span className="text-[10px] text-slate-500 leading-snug">Le mot seul n'est pas ajouté à la base.</span>
-                            <button
-                              onClick={addDraftNow}
-                              className="px-2.5 py-1 bg-white border border-indigo-200 text-indigo-600 rounded-lg text-[9px] font-bold uppercase tracking-widest hover:bg-indigo-50 transition-colors shrink-0"
-                            >
-                              Ajouter quand même
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    )}
-                    <div className="space-y-2">
-                      <p className="text-[10px] font-bold uppercase text-indigo-400 tracking-widest leading-none">Français</p>
-                      <h4 className="text-xl sm:text-2xl font-bold text-slate-900 break-words">
-                        {getWordWithArticle(shownResult.word, shownResult.gender, shownResult.isPlural)}
-                      </h4>
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <button
-                          onClick={() => speak(shownResult.word)}
-                          className="p-1 px-1.5 bg-indigo-50 text-indigo-600 rounded-lg hover:bg-indigo-100 transition-colors"
-                          title="Écouter"
-                        >
-                          <Volume2 size={16} />
-                        </button>
-                        {shownResult.cefr && (
-                          <span title="Niveau CECRL" className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${CEFR_BADGE[shownResult.cefr]}`}>
-                            {shownResult.cefr}
-                          </span>
-                        )}
-                        {shownResult.gender && shownResult.gender !== 'none' && (
-                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
-                            shownResult.gender === 'm' ? 'bg-blue-100 text-blue-600' : 'bg-pink-100 text-pink-600'
-                          }`}>
-                            {shownResult.gender === 'm' ? 'm' : 'f'}
-                          </span>
-                        )}
-                        {shownResult.infinitive && (
-                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-purple-100 text-purple-600">
-                            v
-                          </span>
-                        )}
-                        {!shownDraft && (
-                          <>
-                            <button
-                              onClick={() => {
-                                setWordListSearchQuery(shownResult.word);
-                                setIsWordListModalOpen(true);
-                              }}
-                              className="px-1.5 py-1 bg-white border border-indigo-100 rounded-lg text-[9px] font-bold text-indigo-600 uppercase hover:bg-indigo-50 transition-colors"
-                            >
-                              En base
-                            </button>
-                            <button
-                              onClick={() => setEditingWord(shownResult)}
-                              className="p-1.5 text-slate-300 hover:text-indigo-500 hover:bg-indigo-50 rounded-lg transition-all"
-                              title="Modifier"
-                            >
-                              <Edit2 size={16} />
-                            </button>
-                            <button
-                              onClick={(e) => handleDeleteWord(shownResult.id, e)}
-                              className="p-1.5 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all"
-                              title="Supprimer"
-                            >
-                              <Trash2 size={16} />
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                    <div>
-                        <p className="text-[10px] font-bold uppercase text-indigo-400 tracking-widest">{currentLangObj.name}</p>
-                        <p className="text-lg font-semibold text-indigo-600">{shownResult.translation}</p>
-                      {shownResult.infinitive && normalizeWord(shownResult.infinitive) !== normalizeWord(shownResult.word) && (
-                        <p className="text-xs font-medium text-indigo-500 mt-1">
-                          Infinitif: {shownResult.infinitive}
-                          {shownResult.infinitiveTranslation && (
-                            <span className="text-indigo-400/70 font-normal italic ml-1">
-                              ({shownResult.infinitiveTranslation})
-                            </span>
-                          )}
-                        </p>
-                      )}
-                    </div>
-                    {shownResult.example && (
-                      <div>
-                        <p className="text-[10px] font-bold uppercase text-indigo-400 tracking-widest">Exemple</p>
-                        <p className="text-sm text-slate-600 italic leading-relaxed inline-flex items-start gap-1.5">
-                          <span>{cleanExample(shownResult.example)}</span>
-                          <button
-                            onClick={() => speak(cleanExample(shownResult.example))}
-                            className="p-0.5 text-indigo-300 hover:text-indigo-600 transition-colors shrink-0"
-                            title="Écouter la phrase"
-                          >
-                            <Volume2 size={14} />
-                          </button>
-                        </p>
-                        {getExampleTranslation(shownResult) && (
-                          <p className="text-[10px] text-slate-400 italic mt-1">
-                            ({getExampleTranslation(shownResult)})
-                          </p>
-                        )}
-                      </div>
-                    )}
-                    {/* Collocations — learn the word in context. Tapping one saves the PHRASE to the base */}
-                    <div className="pt-3 border-t border-indigo-100 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <p className="text-[10px] font-bold uppercase text-indigo-400 tracking-widest">
-                          En contexte
-                        </p>
-                        <button
-                          onClick={() => fetchCollocations(shownResult)}
-                          disabled={isLoadingCollocations}
-                          className="text-[9px] font-bold uppercase tracking-widest text-indigo-400 hover:text-indigo-600 transition-colors flex items-center gap-1 disabled:opacity-50"
-                        >
-                          {isLoadingCollocations
-                            ? <><Loader2 size={11} className="animate-spin" /> Chargement</>
-                            : <><Sparkles size={11} /> {(shownResult.collocations?.length ?? 0) > 0 ? "Plus d'exemples" : 'Voir les expressions'}</>}
-                        </button>
-                      </div>
-
-                      {(shownResult.collocations?.length ?? 0) > 0 ? (
-                        <>
-                          <div className="space-y-1.5">
-                            {(shownResult.collocations ?? []).map((c) => {
-                              const saved = savedCollocations.has(normalizeWord(c.phrase))
-                                || words.some(w => normalizeWord(w.word) === normalizeWord(c.phrase));
-                              return (
-                                <button
-                                  key={c.phrase}
-                                  onClick={() => !saved && saveCollocation(c, shownResult)}
-                                  disabled={saved}
-                                  className={`w-full text-left px-3 py-2 rounded-xl border transition-all ${
-                                    saved
-                                      ? 'bg-emerald-50 border-emerald-200 cursor-default'
-                                      : 'bg-white border-indigo-100 hover:border-indigo-300 hover:bg-indigo-50/50 active:scale-[0.99]'
-                                  }`}
-                                >
-                                  <div className="flex items-start justify-between gap-2">
-                                    <div className="min-w-0">
-                                      <p className={`text-sm font-bold break-words ${saved ? 'text-emerald-700' : 'text-slate-800'}`}>
-                                        {c.phrase}
-                                        {c.cefr && (
-                                          <span title="Niveau CECRL de l'expression" className={`ml-1.5 align-middle px-1.5 py-0.5 rounded text-[8px] font-bold ${CEFR_BADGE[c.cefr]}`}>
-                                            {c.cefr}
-                                          </span>
-                                        )}
-                                      </p>
-                                      <p className="text-[11px] text-slate-500 break-words">{c.translation}</p>
-                                    </div>
-                                    {saved
-                                      ? <CheckCircle2 size={16} className="text-emerald-500 shrink-0 mt-0.5" />
-                                      : <Plus size={16} className="text-indigo-300 shrink-0 mt-0.5" />}
-                                  </div>
-                                </button>
-                              );
-                            })}
-                          </div>
-                          <p className="text-[9px] text-slate-400 leading-snug">
-                            {shownDraft?.state === 'pending'
-                              ? "Touchez une expression pour n'ajouter qu'elle — le mot seul ne sera pas enregistré."
-                              : "Touchez une expression pour l'ajouter à votre base — vous l'apprendrez en contexte."}
-                          </p>
-                        </>
-                      ) : isLoadingCollocations ? (
-                        <div className="flex items-center gap-2 py-1">
-                          <Loader2 size={12} className="animate-spin text-indigo-400" />
-                          <p className="text-[10px] text-slate-400">Recherche d'expressions courantes...</p>
-                        </div>
-                      ) : (
-                        <p className="text-[10px] text-slate-400 leading-snug">
-                          Aucune expression pour ce mot — touchez « Voir les expressions » pour réessayer.
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="pt-2 flex items-center justify-between border-t border-indigo-100">
-                      <span className={`text-[10px] uppercase font-bold tracking-tighter px-2 py-0.5 rounded ${
-                        shownResult.status === 'mastered' ? 'bg-emerald-100 text-emerald-600' :
-                        shownResult.status === 'learning' ? 'bg-amber-100 text-amber-600' : 'bg-slate-100 text-slate-500'
-                      }`}>
-                        {shownResult.status === 'mastered' ? 'Appris' :
-                         shownResult.status === 'learning' ? 'En cours' : 'Nouveau'}
-                      </span>
-                      <span className="text-[10px] text-slate-400 uppercase font-bold tracking-tighter">
-                        Révisions: {shownResult.review_count}
-                      </span>
-                    </div>
-
-                    {suggestions.length > 0 && (
-                      <div className="pt-3 border-t border-indigo-50 mt-1">
-                        <p className="text-[9px] font-bold uppercase text-slate-400 mb-2">Mots similaires :</p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {suggestions.map((s) => (
-                            <button
-                              key={s}
-                              onClick={() => setSearchQuery(s)}
-                              className="px-2 py-0.5 bg-slate-50 border border-slate-100 rounded-full text-[10px] font-medium text-slate-500 hover:bg-indigo-50 hover:text-indigo-600 transition-colors"
-                            >
-                              {s}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </motion.div>
-                ) : isSearching ? (
-                  <motion.div 
-                    key="loading"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    className="text-center py-12 space-y-4"
-                  >
-                    <div className="relative inline-block">
-                      <Sparkles className="text-indigo-500 animate-pulse" size={32} />
-                    </div>
-                    <div>
-                      <p className="text-sm font-bold text-slate-700">Traduction automatique...</p>
-                      <p className="text-xs text-slate-400 mt-1">L'IA prépare votre fiche de vocabulaire</p>
-                    </div>
-                  </motion.div>
-                ) : error ? (
-                  <motion.div 
-                    key="error"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    className="p-4 bg-red-50 rounded-2xl border border-red-100 text-center space-y-2"
-                  >
-                    <AlertCircle className="mx-auto text-red-500" size={24} />
-                    <p className="text-xs text-red-600 font-medium">{error}</p>
-                    <button 
-                      onClick={() => fetchTranslation(searchQuery)}
-                      className="mt-2 px-4 py-1 bg-red-100 text-red-600 rounded-lg text-[10px] font-bold uppercase hover:bg-red-200 transition-colors"
-                    >
-                      Réessayer
-                    </button>
-                    {suggestions.length > 0 && (
-                      <div className="flex flex-wrap justify-center gap-2 mt-3">
-                        {suggestions.map((s) => (
-                          <button
-                            key={s}
-                            onClick={() => setSearchQuery(s)}
-                            className="px-3 py-1 bg-white border border-red-200 rounded-full text-xs font-bold text-red-600 hover:bg-red-100 transition-colors"
-                          >
-                            {s}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </motion.div>
-                ) : searchQuery ? (
-                  <motion.div 
-                    key="waiting"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    className="text-center py-12 space-y-3 opacity-40"
-                  >
-                    <Loader2 size={32} className="mx-auto text-slate-300 animate-spin" />
-                    <p className="text-sm font-medium text-slate-500">Recherche en cours...</p>
-                  </motion.div>
-                ) : (
-                  (() => {
-                    const langWords = words.filter(w => targetLanguage === 'Russe'
-                      ? (!w.target_lang || w.target_lang === 'Russe')
-                      : w.target_lang === targetLanguage);
-                    const forgotten = langWords.filter(w => w.last_grade === 'forgotten').length;
-                    const almost = langWords.filter(w => w.last_grade === 'almost').length;
-                    const remembered = langWords.filter(w => w.last_grade === 'remembered' || w.status === 'mastered').length;
-                    const fresh = Math.max(0, langWords.length - forgotten - almost - remembered);
-                    const total = Math.max(1, langWords.length);
-                    return (
-                      <motion.div key="stats" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex-1 flex flex-col pt-1">
-                        {/* Hint centered in the free space */}
-                        <div className="flex-1 flex items-center justify-center py-8">
-                          <p className="text-sm text-indigo-400/80 font-medium text-center flex items-center justify-center gap-2 max-w-xs">
-                            <Sparkles size={16} className="shrink-0" />
-                            Découvrez la traduction — mot ou phrase, français ou {currentLangObj.name.toLowerCase()}
-                          </p>
-                        </div>
-
-                        {/* Memory-state bar pinned to the bottom */}
-                        <div className="p-4 bg-white/80 border border-indigo-100 rounded-2xl shadow-sm space-y-3">
-                          <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">État de la mémoire</p>
-                          <div className="h-2.5 w-full rounded-full overflow-hidden flex">
-                            {forgotten > 0 && <div className="h-full bg-red-400" style={{ width: `${(forgotten / total) * 100}%` }} />}
-                            {almost > 0 && <div className="h-full bg-amber-400" style={{ width: `${(almost / total) * 100}%` }} />}
-                            {remembered > 0 && <div className="h-full bg-emerald-400" style={{ width: `${(remembered / total) * 100}%` }} />}
-                            {fresh > 0 && <div className="h-full bg-slate-200" style={{ width: `${(fresh / total) * 100}%` }} />}
-                          </div>
-                          <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-                            <span className="flex items-center gap-1.5 text-[10px] font-bold text-slate-500">
-                              <span className="w-2.5 h-2.5 bg-red-400 rounded-sm inline-block" /> Oublié {forgotten}
-                            </span>
-                            <span className="flex items-center gap-1.5 text-[10px] font-bold text-slate-500">
-                              <span className="w-2.5 h-2.5 bg-amber-400 rounded-sm inline-block" /> Presque {almost}
-                            </span>
-                            <span className="flex items-center gap-1.5 text-[10px] font-bold text-slate-500">
-                              <span className="w-2.5 h-2.5 bg-emerald-400 rounded-sm inline-block" /> Retenu {remembered}
-                            </span>
-                            <span className="flex items-center gap-1.5 text-[10px] font-bold text-slate-500">
-                              <span className="w-2.5 h-2.5 bg-slate-200 rounded-sm inline-block" /> Nouveau {fresh}
-                            </span>
-                          </div>
-                        </div>
-                      </motion.div>
-                    );
-                  })()
-                )}
-              </AnimatePresence>
-            </div>
-          </section>
-        </div>
-      </main>
-
-      {/* Edit Word Modal */}
-      <AnimatePresence>
-        {editingWord && (
-          <div className="fixed inset-0 z-[60] flex items-center justify-center p-6">
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setEditingWord(null)}
-              className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm"
-            />
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.9, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.9, y: 20 }}
-              className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl overflow-hidden"
-            >
-              <div className="p-6 border-b border-slate-100 flex items-center justify-between">
-                <h3 className="text-xl font-bold text-slate-900">Modifier le mot</h3>
-                <button onClick={() => setEditingWord(null)} className="text-slate-400 hover:text-slate-600">
-                  <X size={24} />
-                </button>
-              </div>
-              
-              <form onSubmit={handleSaveEdit} className="p-6 space-y-4">
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] font-bold uppercase text-slate-400 tracking-widest ml-1">Mot (Français)</label>
-                    <input 
-                      type="text"
-                      value={editingWord.word}
-                      onChange={(e) => setEditingWord({ ...editingWord, word: e.target.value })}
-                      className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-all text-sm font-medium"
-                      required
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] font-bold uppercase text-slate-400 tracking-widest ml-1">Traduction ({currentLangObj.name})</label>
-                    <input 
-                      type="text"
-                      value={editingWord.translation}
-                      onChange={(e) => setEditingWord({ ...editingWord, translation: e.target.value })}
-                      className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-all text-sm font-medium"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] font-bold uppercase text-slate-400 tracking-widest ml-1">Genre</label>
-                    <div className="flex gap-2">
-                      {(['m', 'f', 'none'] as const).map((g) => (
-                        <button
-                          key={g}
-                          type="button"
-                          onClick={() => setEditingWord({ ...editingWord, gender: g })}
-                          className={`flex-1 py-2 rounded-xl text-xs font-bold uppercase transition-all border ${
-                            editingWord.gender === g 
-                              ? 'bg-indigo-600 border-indigo-600 text-white shadow-md' 
-                              : 'bg-white border-slate-200 text-slate-400 hover:border-indigo-200'
-                          }`}
-                        >
-                          {g === 'none' ? 'Aucun' : g === 'm' ? 'Masc' : 'Fém'}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] font-bold uppercase text-slate-400 tracking-widest ml-1">Nombre</label>
-                    <div className="flex gap-2">
-                      {[false, true].map((p) => (
-                        <button
-                          key={String(p)}
-                          type="button"
-                          onClick={() => setEditingWord({ ...editingWord, isPlural: p })}
-                          className={`flex-1 py-2 rounded-xl text-xs font-bold uppercase transition-all border ${
-                            !!editingWord.isPlural === p 
-                              ? 'bg-indigo-600 border-indigo-600 text-white shadow-md' 
-                              : 'bg-white border-slate-200 text-slate-400 hover:border-indigo-200'
-                          }`}
-                        >
-                          {p ? 'Pluriel' : 'Singulier'}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] font-bold uppercase text-slate-400 tracking-widest ml-1">Infinitif (Optionnel)</label>
-                    <input 
-                      type="text"
-                      value={editingWord.infinitive || ''}
-                      onChange={(e) => setEditingWord({ ...editingWord, infinitive: e.target.value })}
-                      className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-all text-sm font-medium"
-                      placeholder="ex: manger"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] font-bold uppercase text-slate-400 tracking-widest ml-1">Trad. Infinitif</label>
-                    <input 
-                      type="text"
-                      value={editingWord.infinitiveTranslation || ''}
-                      onChange={(e) => setEditingWord({ ...editingWord, infinitiveTranslation: e.target.value })}
-                      className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-all text-sm font-medium"
-                      placeholder="ex: есть"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-[10px] font-bold uppercase text-slate-400 tracking-widest ml-1">Exemple (Optionnel)</label>
-                  <textarea 
-                    value={editingWord.example || ''}
-                    onChange={(e) => setEditingWord({ ...editingWord, example: e.target.value })}
-                    className="w-full h-20 px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-all text-sm font-medium resize-none"
-                    placeholder="Une phrase d'exemple..."
-                  />
-                </div>
-
-                <div className="flex gap-3 pt-4">
-                  <button 
-                    type="button"
-                    onClick={() => setEditingWord(null)}
-                    className="flex-1 py-3 bg-slate-100 text-slate-600 rounded-xl font-bold hover:bg-slate-200 transition-all"
-                  >
-                    Annuler
-                  </button>
-                  <button 
-                    type="submit"
-                    className="flex-1 py-3 bg-indigo-600 text-white rounded-xl font-bold hover:bg-indigo-700 transition-all shadow-lg shadow-indigo-200"
-                  >
-                    Enregistrer
-                  </button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
+      <main className="overflow-x-clip pb-4">
+        {page === 'accueil' && <HomePage m={model} />}
+        {page === 'pratique' && <PracticePage m={model} />}
+        {page === 'dictionnaire' && <DictionaryPage m={model} d={dictionary} />}
+        {page === 'statistiques' && (
+          <StatsPage
+            m={model}
+            ps={progressStats}
+            cards={activityLog}
+            exercises={exerciseLog}
+            range={forecastRange}
+            setRange={setForecastRange}
+            limits={{ review: DAILY_REVIEW_LIMIT, fresh: DAILY_NEW_LIMIT }}
+          />
         )}
-      </AnimatePresence>
-
-      {/* Upload Modal */}
-      <AnimatePresence>
-        {isUploadModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsUploadModalOpen(false)}
-              className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm"
-            />
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.9, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.9, y: 20 }}
-              className="relative w-full max-w-2xl bg-white rounded-3xl shadow-2xl overflow-hidden"
-            >
-              <div className="p-6 border-b border-slate-100 flex items-center justify-between">
-                <h3 className="text-xl font-bold text-slate-900">Importer des mots</h3>
-                <button onClick={() => setIsUploadModalOpen(false)} className="text-slate-400 hover:text-slate-600">
-                  <X size={24} />
-                </button>
+        {page === 'anthologie' && (
+          <div className="max-w-[1228px] mx-auto px-5 md:px-6">
+            <div className="pt-8 md:pt-10 pb-8 flex flex-wrap items-end justify-between gap-6">
+              <div className="max-w-2xl">
+                <Eyebrow>Ma bibliothèque • {currentLangObj.name}</Eyebrow>
+                <h1 className="mt-2 font-serif text-[38px] leading-[46px] md:text-[56px] md:leading-[64px] tracking-tight">Anthologie <span className="italic text-cocoa">personnelle.</span></h1>
+                <p className="mt-2 text-[15px] md:text-[17px] leading-7 text-cocoa">
+                  {fmt(langWords.length)} mots et expressions{langWords.length !== words.length && ` en ${currentLangObj.name.toLowerCase()}, sur ${fmt(words.length)} enregistrés`}.
+                </p>
               </div>
-              
-              <div className="p-8 grid grid-cols-1 md:grid-cols-2 gap-8">
-                {/* Variant A: Text Input */}
-                <div className="space-y-4">
-                  <div className="flex items-center gap-2 text-indigo-600">
-                    <FileText size={20} />
-                    <h4 className="font-bold">Copier-coller</h4>
-                  </div>
-                  <p className="text-xs text-slate-500">Insérez votre список (ex: mot - traduction)</p>
-                  <textarea 
-                    value={bulkText}
-                    onChange={(e) => setBulkText(e.target.value)}
-                    className="w-full h-48 p-4 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-all resize-none text-sm font-mono"
-                    placeholder="laisser - оставлять&#10;manger - есть"
-                  />
-                  <button 
-                    onClick={handleBulkAdd}
-                    disabled={!bulkText.trim() || isUploading}
-                    className="w-full py-3 bg-indigo-600 text-white rounded-xl font-bold hover:bg-indigo-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
-                  >
-                    {isUploading ? (
-                      <>
-                        <Loader2 className="animate-spin" size={18} />
-                        Analyse...
-                      </>
-                    ) : (
-                      "Ajouter la liste"
-                    )}
+              <div className="flex flex-wrap gap-2">
+                <button onClick={() => setIsUploadModalOpen(true)} className={btn.primary}><Upload size={15} />Importer</button>
+                {words.length > 0 && <button onClick={exportCsv} className={btn.secondary} title="Exporter en CSV"><Download size={15} />Exporter (CSV)</button>}
+                {words.some(w => w.target_lang !== targetLanguage && !(targetLanguage === 'Russe' && !w.target_lang)) && (
+                  <button onClick={() => translateLibrary(targetLanguage)} className={btn.secondary} title="Traduire les mots restants">
+                    <RefreshCw size={15} className={isTranslatingLibrary ? 'animate-spin' : ''} />Traduire tout
                   </button>
-                </div>
-
-                {/* Variant B: Document Upload */}
-                <div className="space-y-4 border-l border-slate-100 pl-0 md:pl-8">
-                  <div className="flex items-center gap-2 text-emerald-600">
-                    <Upload size={20} />
-                    <h4 className="font-bold">Documents & Tableaux</h4>
-                  </div>
-                  <p className="text-xs text-slate-500">Word, Excel, PDF, CSV ou TXT</p>
-                  <div className="h-48 border-2 border-dashed border-slate-200 rounded-xl flex flex-col items-center justify-center p-6 text-center space-y-4 bg-slate-50/50 relative group hover:border-emerald-300 transition-all">
-                    {isUploading ? (
-                      <div className="flex flex-col items-center gap-3">
-                        <Loader2 className="text-emerald-500 animate-spin" size={32} />
-                        <p className="text-xs font-bold text-slate-600 uppercase">Analyse IA en cours...</p>
-                      </div>
-                    ) : (
-                      <>
-                        <div className="w-12 h-12 bg-white rounded-full flex items-center justify-center text-slate-300 shadow-sm group-hover:text-emerald-500 transition-all">
-                          <Upload size={24} />
-                        </div>
-                        <div>
-                          <p className="text-sm font-bold text-slate-700">Déposer ou cliquer</p>
-                          <p className="text-[10px] text-slate-400 uppercase font-bold mt-1">L'IA reconnaîtra les mots</p>
-                        </div>
-                        <input 
-                          type="file" 
-                          accept=".csv,.txt,.xlsx,.xls,.docx,.pdf" 
-                          onChange={handleFileUpload}
-                          className="absolute inset-0 opacity-0 cursor-pointer"
-                        />
-                      </>
-                    )}
-                  </div>
-                  <div className="pt-4">
-                    <p className="text-[10px] text-slate-400 italic">
-                      * L'IA extraira automatiquement les mots, traductions et род.
-                    </p>
-                  </div>
-                </div>
+                )}
               </div>
-            </motion.div>
-          </div>
-        )}
-
-        {/* Installation Guide Modal */}
-        {isInstallModalOpen && (
-          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[100] flex items-center justify-center p-6">
-            <motion.div 
-              initial={{ scale: 0.9, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              className="bg-white rounded-3xl shadow-2xl max-w-md w-full overflow-hidden"
-            >
-              <div className="p-8">
-                <div className="flex justify-between items-start mb-6">
-                  <div>
-                    <h3 className="text-xl font-bold text-slate-900">{currentGuide.title}</h3>
-                    <p className="text-sm text-slate-500 mt-1">{currentGuide.subtitle}</p>
-                  </div>
-                  <button onClick={() => setIsInstallModalOpen(false)} className="p-2 hover:bg-slate-100 rounded-full transition-colors">
-                    <X size={20} className="text-slate-400" />
-                  </button>
-                </div>
-
-                <div className="space-y-6">
-                  <div className="flex gap-4">
-                    <div className="w-10 h-10 bg-indigo-50 rounded-xl flex items-center justify-center shrink-0">
-                      <span className="text-indigo-600 font-bold">A</span>
-                    </div>
-                    <div>
-                      <p className="text-sm font-bold text-slate-800">{currentGuide.androidTitle}</p>
-                      <p className="text-xs text-slate-500 mt-1">{currentGuide.androidDesc}</p>
-                    </div>
-                  </div>
-
-                  <div className="flex gap-4">
-                    <div className="w-10 h-10 bg-emerald-50 rounded-xl flex items-center justify-center shrink-0">
-                      <span className="text-emerald-600 font-bold">i</span>
-                    </div>
-                    <div>
-                      <p className="text-sm font-bold text-slate-800">{currentGuide.iosTitle}</p>
-                      <p className="text-xs text-slate-500 mt-1">{currentGuide.iosDesc}</p>
-                    </div>
-                  </div>
-
-                  <div className="flex gap-4">
-                    <div className="w-10 h-10 bg-slate-50 rounded-xl flex items-center justify-center shrink-0">
-                      <span className="text-slate-600 font-bold">M</span>
-                    </div>
-                    <div>
-                      <p className="text-sm font-bold text-slate-800">{currentGuide.desktopTitle}</p>
-                      <p className="text-xs text-slate-500 mt-1">{currentGuide.desktopDesc}</p>
-                    </div>
-                  </div>
-                </div>
-
-                <button 
-                  onClick={() => setIsInstallModalOpen(false)}
-                  className="w-full mt-8 py-4 bg-indigo-600 text-white rounded-2xl font-bold text-sm uppercase tracking-widest hover:bg-indigo-700 transition-all shadow-lg shadow-indigo-100"
-                >
-                  {currentGuide.button}
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-
-        {/* Word List Modal */}
-        {isWordListModalOpen && (
-          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4 md:p-6">
-            <motion.div 
-              initial={{ scale: 0.9, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              className="bg-white rounded-3xl shadow-2xl max-w-2xl w-full max-h-[80vh] flex flex-col overflow-hidden"
-            >
-              <div className="p-6 border-b border-slate-100 flex justify-between items-center bg-white sticky top-0 z-10">
-                <div>
-                  <h3 className="text-xl font-bold text-slate-900">Ma Bibliothèque</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {words.filter(w => targetLanguage === 'Russe' ? (!w.target_lang || w.target_lang === 'Russe') : (w.target_lang === targetLanguage)).length} / {words.length} mots ({currentLangObj.name})
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  {words.length > 0 && (
-                    <button
-                      onClick={() => {
-                        const esc = (s: string) => `"${(s || '').replace(/"/g, '""')}"`;
-                        const header = 'word;translation;gender;example;exampleTranslation;status;review_count;cefr';
-                        const rows = words.map(w =>
-                          [w.word, w.translation, w.gender || '', w.example || '', w.exampleTranslation || '', w.status, String(w.review_count ?? 0), w.cefr || ''].map(esc).join(';')
-                        );
-                        const csv = '﻿' + [header, ...rows].join('\r\n');
-                        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-                        const a = document.createElement('a');
-                        a.href = URL.createObjectURL(blob);
-                        a.download = `francabulaire_${dayKey(new Date())}.csv`;
-                        a.click();
-                        URL.revokeObjectURL(a.href);
-                      }}
-                      className="flex items-center gap-2 px-3 py-1.5 bg-emerald-50 text-emerald-600 rounded-xl text-[10px] font-bold uppercase tracking-widest hover:bg-emerald-100 transition-colors"
-                      title="Exporter en CSV"
-                    >
-                      <Download size={14} />
-                      CSV
-                    </button>
-                  )}
-                  {words.some(w => w.target_lang !== targetLanguage && !(targetLanguage === 'Russe' && !w.target_lang)) && (
-                    <button
-                      onClick={() => translateLibrary(targetLanguage)}
-                      className="flex items-center gap-2 px-3 py-1.5 bg-indigo-50 text-indigo-600 rounded-xl text-[10px] font-bold uppercase tracking-widest hover:bg-indigo-100 transition-colors"
-                      title="Traduire les mots restants"
-                    >
-                      <RefreshCw size={14} className={isTranslatingLibrary ? "animate-spin" : ""} />
-                      Traduire tout
-                    </button>
-                  )}
-                  <button 
-                    onClick={() => {
-                      setIsWordListModalOpen(false);
-                      setWordListSearchQuery('');
-                      setShowDuplicates(false);
-                    }} 
-                    className="p-2 hover:bg-slate-100 rounded-full transition-colors"
-                  >
-                    <X size={20} className="text-slate-400" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="p-4 bg-slate-50 border-b border-slate-100">
+            </div>
+            <div className="bg-white rounded-2xl shadow-soft overflow-hidden">
+              <div className="p-4 sm:p-6 pb-3 sm:pb-3">
                 <div className="relative">
                   <input 
                     type="text"
                     placeholder="Rechercher un mot..."
                     value={wordListSearchQuery}
                     onChange={(e) => setWordListSearchQuery(e.target.value)}
-                    className="w-full pl-10 pr-4 py-2 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none transition-all text-sm"
+                    className="w-full pl-12 pr-4 py-3 bg-well rounded-full outline-none focus:ring-2 focus:ring-terracotta/40 transition-all text-[15px]"
                   />
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
+                  <Search className="absolute left-4.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
                 </div>
                 {(() => {
                   const missing = words.filter(w => inCurrentLang(w) && !w.cefr).length;
@@ -4218,7 +2961,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                       <button
                         onClick={detectLevels}
                         disabled={isDetectingLevels || missing === 0}
-                        className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-sky-200 text-sky-700 rounded-xl text-[10px] font-bold uppercase tracking-widest hover:bg-sky-50 transition-colors disabled:opacity-60"
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-sky-200 text-sky-700 rounded-full text-xs font-medium hover:bg-sky-50 transition-colors disabled:opacity-60"
                         title="Déterminer le niveau CECRL (A1–C2) des mots qui n'en ont pas"
                       >
                         {isDetectingLevels
@@ -4229,7 +2972,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                       </button>
                       <button
                         onClick={() => setShowDuplicates(v => !v)}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-colors border ${
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors border ${
                           showDuplicates
                             ? 'bg-amber-500 border-amber-500 text-white hover:bg-amber-600'
                             : 'bg-white border-amber-200 text-amber-700 hover:bg-amber-50'
@@ -4244,7 +2987,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                 })()}
               </div>
 
-              <div className="flex-1 overflow-y-auto p-4 space-y-2">
+              <div className="p-4 sm:p-6 pt-0 sm:pt-0 space-y-2">
                 {showDuplicates && (
                   <div className="space-y-3">
                     {duplicateGroups.length === 0 ? (
@@ -4332,16 +3075,11 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                   .map((w) => (
                     <div 
                       key={w.id}
-                      className="group flex items-start sm:items-center justify-between p-3 gap-3 bg-white border border-slate-100 rounded-2xl hover:border-indigo-200 hover:shadow-sm transition-all"
+                      className="group flex items-start sm:items-center justify-between px-4 py-3.5 gap-3 bg-well rounded-xl hover:bg-well-2 transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_84px]"
                     >
                       <div className="flex-1 min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          {w.target_lang && (
-                            <span className="text-[10px] grayscale opacity-50 shrink-0">
-                              {languages.find(l => l.id === w.target_lang)?.flag}
-                            </span>
-                          )}
-                          <span className="font-bold text-slate-900 truncate">
+                          <span className="font-serif text-lg leading-6 text-slate-900 break-words min-w-0">
                             {getWordWithArticle(w.word, w.gender, w.isPlural)}
                           </span>
                           <button 
@@ -4392,7 +3130,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                                 {w.last_reviewed_at ? nr.text : 'jamais montré'}
                               </span>
                               {(w.review_count ?? 0) > 0 && (
-                                <span className="text-slate-300">· {w.review_count} révisions</span>
+                                <span className="text-slate-400">· {w.review_count} {w.review_count > 1 ? 'révisions' : 'révision'}</span>
                               )}
                             </p>
                           );
@@ -4437,7 +3175,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                     </p>
                     <button 
                       onClick={() => translateLibrary(targetLanguage)}
-                      className="px-6 py-3 bg-indigo-600 text-white rounded-2xl font-bold text-xs uppercase tracking-widest hover:bg-indigo-700 transition-all shadow-lg shadow-indigo-100 inline-flex items-center gap-2"
+                      className="px-6 py-3 bg-ink text-white rounded-full font-medium text-xs hover:bg-ink-2 transition-all inline-flex items-center gap-2"
                     >
                       <RefreshCw size={16} />
                       Traduire tout en {currentLangObj.name}
@@ -4452,13 +3190,319 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                   </div>
                 )}
               </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {page !== 'pratique' && <QuickRail m={model} />}
+      <Footer m={model} languages={languages} setLanguage={confirmLanguageChange} signedIn={!!user} reset={handleHardReset} />
+      <BottomNav m={model} />
+
+      {/* Edit Word Modal */}
+      <AnimatePresence>
+        {editingWord && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-6">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setEditingWord(null)}
+              className="absolute inset-0 bg-ink/40 backdrop-blur-sm"
+            />
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.9, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.9, y: 20 }}
+              className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl overflow-hidden"
+            >
+              <div className="p-6 border-b border-slate-100 flex items-center justify-between">
+                <h3 className="font-serif text-2xl font-medium text-slate-900">Modifier le mot</h3>
+                <button onClick={() => setEditingWord(null)} className="text-slate-400 hover:text-slate-600">
+                  <X size={24} />
+                </button>
+              </div>
+              
+              <form onSubmit={handleSaveEdit} className="p-6 space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold uppercase text-slate-400 tracking-widest ml-1">Mot (Français)</label>
+                    <input 
+                      type="text"
+                      value={editingWord.word}
+                      onChange={(e) => setEditingWord({ ...editingWord, word: e.target.value })}
+                      className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-all text-sm font-medium"
+                      required
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold uppercase text-slate-400 tracking-widest ml-1">Traduction ({currentLangObj.name})</label>
+                    <input 
+                      type="text"
+                      value={editingWord.translation}
+                      onChange={(e) => setEditingWord({ ...editingWord, translation: e.target.value })}
+                      className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-all text-sm font-medium"
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold uppercase text-slate-400 tracking-widest ml-1">Genre</label>
+                    <div className="flex gap-2">
+                      {(['m', 'f', 'none'] as const).map((g) => (
+                        <button
+                          key={g}
+                          type="button"
+                          onClick={() => setEditingWord({ ...editingWord, gender: g })}
+                          className={`flex-1 py-2 rounded-full text-xs font-medium transition-all border ${
+                            editingWord.gender === g 
+                              ? 'bg-indigo-600 border-indigo-600 text-white shadow-md' 
+                              : 'bg-white border-slate-200 text-slate-400 hover:border-indigo-200'
+                          }`}
+                        >
+                          {g === 'none' ? 'Aucun' : g === 'm' ? 'Masc' : 'Fém'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold uppercase text-slate-400 tracking-widest ml-1">Nombre</label>
+                    <div className="flex gap-2">
+                      {[false, true].map((p) => (
+                        <button
+                          key={String(p)}
+                          type="button"
+                          onClick={() => setEditingWord({ ...editingWord, isPlural: p })}
+                          className={`flex-1 py-2 rounded-full text-xs font-medium transition-all border ${
+                            !!editingWord.isPlural === p 
+                              ? 'bg-indigo-600 border-indigo-600 text-white shadow-md' 
+                              : 'bg-white border-slate-200 text-slate-400 hover:border-indigo-200'
+                          }`}
+                        >
+                          {p ? 'Pluriel' : 'Singulier'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold uppercase text-slate-400 tracking-widest ml-1">Infinitif (Optionnel)</label>
+                    <input 
+                      type="text"
+                      value={editingWord.infinitive || ''}
+                      onChange={(e) => setEditingWord({ ...editingWord, infinitive: e.target.value })}
+                      className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-all text-sm font-medium"
+                      placeholder="ex: manger"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold uppercase text-slate-400 tracking-widest ml-1">Trad. Infinitif</label>
+                    <input 
+                      type="text"
+                      value={editingWord.infinitiveTranslation || ''}
+                      onChange={(e) => setEditingWord({ ...editingWord, infinitiveTranslation: e.target.value })}
+                      className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-all text-sm font-medium"
+                      placeholder="ex: есть"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-bold uppercase text-slate-400 tracking-widest ml-1">Exemple (Optionnel)</label>
+                  <textarea 
+                    value={editingWord.example || ''}
+                    onChange={(e) => setEditingWord({ ...editingWord, example: e.target.value })}
+                    className="w-full h-20 px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-all text-sm font-medium resize-none"
+                    placeholder="Une phrase d'exemple..."
+                  />
+                </div>
+
+                <div className="flex gap-3 pt-4">
+                  <button 
+                    type="button"
+                    onClick={() => setEditingWord(null)}
+                    className="flex-1 py-3 bg-slate-100 text-slate-600 rounded-full font-medium hover:bg-slate-200 transition-all"
+                  >
+                    Annuler
+                  </button>
+                  <button 
+                    type="submit"
+                    className="flex-1 py-3 bg-ink text-white rounded-full font-medium hover:bg-ink-2 transition-all"
+                  >
+                    Enregistrer
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Upload Modal */}
+      <AnimatePresence>
+        {isUploadModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsUploadModalOpen(false)}
+              className="absolute inset-0 bg-ink/40 backdrop-blur-sm"
+            />
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.9, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.9, y: 20 }}
+              className="relative w-full max-w-2xl bg-white rounded-3xl shadow-2xl overflow-hidden"
+            >
+              <div className="p-6 border-b border-slate-100 flex items-center justify-between">
+                <h3 className="font-serif text-2xl font-medium text-slate-900">Importer des mots</h3>
+                <button onClick={() => setIsUploadModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+                  <X size={24} />
+                </button>
+              </div>
+              
+              <div className="p-8 grid grid-cols-1 md:grid-cols-2 gap-8">
+                {/* Variant A: Text Input */}
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2 text-indigo-600">
+                    <FileText size={20} />
+                    <h4 className="font-bold">Copier-coller</h4>
+                  </div>
+                  <p className="text-xs text-slate-500">Insérez votre liste (ex : mot - traduction)</p>
+                  <textarea 
+                    value={bulkText}
+                    onChange={(e) => setBulkText(e.target.value)}
+                    className="w-full h-48 p-4 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-all resize-none text-sm font-mono"
+                    placeholder="laisser - оставлять&#10;manger - есть"
+                  />
+                  <button 
+                    onClick={handleBulkAdd}
+                    disabled={!bulkText.trim() || isUploading}
+                    className="w-full py-3 bg-ink text-white rounded-full font-medium hover:bg-ink-2 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                  >
+                    {isUploading ? (
+                      <>
+                        <Loader2 className="animate-spin" size={18} />
+                        Analyse...
+                      </>
+                    ) : (
+                      "Ajouter la liste"
+                    )}
+                  </button>
+                </div>
+
+                {/* Variant B: Document Upload */}
+                <div className="space-y-4 border-l border-slate-100 pl-0 md:pl-8">
+                  <div className="flex items-center gap-2 text-emerald-600">
+                    <Upload size={20} />
+                    <h4 className="font-bold">Documents & Tableaux</h4>
+                  </div>
+                  <p className="text-xs text-slate-500">Word, Excel, PDF, CSV ou TXT</p>
+                  <div className="h-48 border-2 border-dashed border-slate-200 rounded-xl flex flex-col items-center justify-center p-6 text-center space-y-4 bg-slate-50/50 relative group hover:border-emerald-300 transition-all">
+                    {isUploading ? (
+                      <div className="flex flex-col items-center gap-3">
+                        <Loader2 className="text-emerald-500 animate-spin" size={32} />
+                        <p className="text-xs font-bold text-slate-600 uppercase">Analyse IA en cours...</p>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="w-12 h-12 bg-white rounded-full flex items-center justify-center text-slate-300 shadow-sm group-hover:text-emerald-500 transition-all">
+                          <Upload size={24} />
+                        </div>
+                        <div>
+                          <p className="text-sm font-bold text-slate-700">Déposer ou cliquer</p>
+                          <p className="text-[10px] text-slate-400 uppercase font-bold mt-1">L'IA reconnaîtra les mots</p>
+                        </div>
+                        <input 
+                          type="file" 
+                          accept=".csv,.txt,.xlsx,.xls,.docx,.pdf" 
+                          onChange={handleFileUpload}
+                          className="absolute inset-0 opacity-0 cursor-pointer"
+                        />
+                      </>
+                    )}
+                  </div>
+                  <div className="pt-4">
+                    <p className="text-[10px] text-slate-400 italic">
+                      * L'IA extraira automatiquement les mots, traductions et genres.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+
+        {/* Installation Guide Modal */}
+        {isInstallModalOpen && (
+          <div className="fixed inset-0 bg-ink/45 backdrop-blur-sm z-[100] flex items-center justify-center p-6">
+            <motion.div 
+              initial={{ scale: 0.9, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              className="bg-white rounded-3xl shadow-2xl max-w-md w-full overflow-hidden"
+            >
+              <div className="p-8">
+                <div className="flex justify-between items-start mb-6">
+                  <div>
+                    <h3 className="font-serif text-2xl font-medium text-slate-900">{currentGuide.title}</h3>
+                    <p className="text-sm text-slate-500 mt-1">{currentGuide.subtitle}</p>
+                  </div>
+                  <button onClick={() => setIsInstallModalOpen(false)} className="p-2 hover:bg-slate-100 rounded-full transition-colors">
+                    <X size={20} className="text-slate-400" />
+                  </button>
+                </div>
+
+                <div className="space-y-6">
+                  <div className="flex gap-4">
+                    <div className="w-10 h-10 bg-indigo-50 rounded-xl flex items-center justify-center shrink-0">
+                      <span className="text-indigo-600 font-bold">A</span>
+                    </div>
+                    <div>
+                      <p className="text-sm font-bold text-slate-800">{currentGuide.androidTitle}</p>
+                      <p className="text-xs text-slate-500 mt-1">{currentGuide.androidDesc}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex gap-4">
+                    <div className="w-10 h-10 bg-emerald-50 rounded-xl flex items-center justify-center shrink-0">
+                      <span className="text-emerald-600 font-bold">i</span>
+                    </div>
+                    <div>
+                      <p className="text-sm font-bold text-slate-800">{currentGuide.iosTitle}</p>
+                      <p className="text-xs text-slate-500 mt-1">{currentGuide.iosDesc}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex gap-4">
+                    <div className="w-10 h-10 bg-slate-50 rounded-xl flex items-center justify-center shrink-0">
+                      <span className="text-slate-600 font-bold">M</span>
+                    </div>
+                    <div>
+                      <p className="text-sm font-bold text-slate-800">{currentGuide.desktopTitle}</p>
+                      <p className="text-xs text-slate-500 mt-1">{currentGuide.desktopDesc}</p>
+                    </div>
+                  </div>
+                </div>
+
+                <button 
+                  onClick={() => setIsInstallModalOpen(false)}
+                  className="w-full mt-8 py-4 bg-ink text-white rounded-full font-medium text-sm hover:bg-ink-2 transition-all"
+                >
+                  {currentGuide.button}
+                </button>
+              </div>
             </motion.div>
           </div>
         )}
 
         {/* Delete Confirmation Modal */}
         {deletingId && wordToDelete && (
-          <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-md z-[200] flex items-center justify-center p-6">
+          <div className="fixed inset-0 bg-ink/55 backdrop-blur-md z-[200] flex items-center justify-center p-6">
             <motion.div 
               initial={{ scale: 0.9, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
@@ -4467,14 +3511,14 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
               <div className="w-16 h-16 bg-red-50 text-red-500 rounded-full flex items-center justify-center mx-auto mb-4">
                 <Trash2 size={32} />
               </div>
-              <h3 className="text-xl font-bold text-slate-900">Supprimer le mot ?</h3>
+              <h3 className="font-serif text-2xl font-medium text-slate-900">Supprimer le mot ?</h3>
               <p className="text-sm text-slate-500 mt-2">
                 Voulez-vous vraiment supprimer <span className="font-bold text-slate-700">"{wordToDelete.word}"</span> ?
               </p>
               <div className="grid grid-cols-2 gap-3 mt-8">
                 <button 
                   onClick={() => setDeletingId(null)}
-                  className="py-3 bg-slate-100 text-slate-600 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 transition-all"
+                  className="py-3 bg-slate-100 text-slate-600 rounded-full font-medium text-xs hover:bg-slate-200 transition-all"
                 >
                   Annuler
                 </button>
@@ -4512,7 +3556,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                       }
                     }
                   }}
-                  className="py-3 bg-red-500 text-white rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-red-600 transition-all shadow-lg shadow-red-100"
+                  className="py-3 bg-red-500 text-white rounded-full font-medium text-xs hover:bg-red-600 transition-all"
                 >
                   Supprimer
                 </button>
@@ -4523,7 +3567,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
 
         {/* Text Exercise Modal */}
         {isTextExerciseModalOpen && (
-          <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-md z-[200] flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
+          <div className="fixed inset-0 bg-ink/55 backdrop-blur-md z-[200] flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
             <motion.div 
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
@@ -4535,8 +3579,8 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                     <FileText size={24} />
                   </div>
                   <div>
-                    <h3 className="text-xl font-bold text-slate-900">Phrases à compléter</h3>
-                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">
+                    <h3 className="font-serif text-2xl font-medium text-slate-900">Phrases à compléter</h3>
+                    <p className="text-xs text-slate-500">
                       {(() => {
                         const total = exerciseBuckets.forgotten.length + exerciseBuckets.almost.length + exerciseBuckets.remembered.length + currentExerciseBatch.length;
                         return total > 0 ? `${total} mots restants` : 'Devinez le mot manquant dans chaque phrase';
@@ -4559,14 +3603,14 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                       <Sparkles size={40} />
                     </div>
                     <div className="space-y-2">
-                      <h4 className="text-lg font-bold text-slate-900">Prêt pour un défi ?</h4>
+                      <h4 className="font-serif text-xl font-medium text-slate-900">Prêt pour un défi ?</h4>
                       <p className="text-sm text-slate-500 max-w-xs mx-auto">
                         Je vais créer des phrases indépendantes avec vos mots. À vous de trouver le mot manquant dans chaque phrase !
                       </p>
                     </div>
                     <button 
                       onClick={() => generateStoryExercise()}
-                      className="px-8 py-4 bg-indigo-600 text-white rounded-2xl font-bold text-sm uppercase tracking-widest hover:bg-indigo-700 transition-all shadow-lg shadow-indigo-100 flex items-center gap-2 mx-auto"
+                      className="px-8 py-4 bg-ink text-white rounded-full font-medium text-sm hover:bg-ink-2 transition-all flex items-center gap-2 mx-auto"
                     >
                       <Sparkles size={18} />
                       Générer les phrases
@@ -4728,7 +3772,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                           initial={{ opacity: 0, scale: 0.95 }}
                           animate={{ opacity: 1, scale: 1 }}
                           onClick={() => generateStoryExercise()}
-                          className="flex-1 py-3.5 bg-indigo-600 text-white rounded-2xl font-bold text-sm uppercase tracking-widest hover:bg-indigo-700 active:scale-[0.98] transition-all shadow-lg shadow-indigo-100 flex items-center justify-center gap-2"
+                          className="flex-1 py-3.5 bg-ink text-white rounded-full font-medium text-sm hover:bg-ink-2 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
                         >
                           <Sparkles size={16} />
                           Nouvelles phrases
@@ -4778,7 +3822,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                               }
                             }
                           }}
-                          className="flex-1 py-3.5 bg-indigo-600 text-white rounded-2xl font-bold text-sm uppercase tracking-widest hover:bg-indigo-700 active:scale-[0.98] transition-all shadow-lg shadow-indigo-100"
+                          className="flex-1 py-3.5 bg-ink text-white rounded-full font-medium text-sm hover:bg-ink-2 active:scale-[0.98] transition-all"
                         >
                           Vérifier
                         </motion.button>
@@ -4805,7 +3849,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
         )}
 
         {isMatchModalOpen && (
-          <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-md z-[200] flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
+          <div className="fixed inset-0 bg-ink/55 backdrop-blur-md z-[200] flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
             <motion.div 
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
@@ -4817,8 +3861,8 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                     <Grid2X2 size={24} />
                   </div>
                   <div>
-                    <h3 className="text-xl font-bold text-slate-900">Relier les mots</h3>
-                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">Associez les mots et leurs traductions</p>
+                    <h3 className="font-serif text-2xl font-medium text-slate-900">Relier les mots</h3>
+                    <p className="text-xs text-slate-500">Associez les mots et leurs traductions</p>
                   </div>
                 </div>
                 <button
@@ -4971,7 +4015,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                           setComboMode('quiz');
                           startQuizGame();
                         }}
-                        className="px-8 py-4 bg-indigo-600 text-white rounded-2xl font-bold text-sm uppercase tracking-widest hover:bg-indigo-700 transition-all shadow-lg shadow-indigo-100 flex items-center gap-2 mx-auto"
+                        className="px-8 py-4 bg-ink text-white rounded-full font-medium text-sm hover:bg-ink-2 transition-all flex items-center gap-2 mx-auto"
                       >
                         <CheckCircle2 size={18} />
                         Continuer : Quiz
@@ -4979,7 +4023,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                     ) : (
                       <button
                         onClick={startMatchGame}
-                        className="px-8 py-4 bg-emerald-500 text-white rounded-2xl font-bold text-sm uppercase tracking-widest hover:bg-emerald-600 transition-all shadow-lg shadow-emerald-100 flex items-center gap-2 mx-auto"
+                        className="px-8 py-4 bg-emerald-500 text-white rounded-full font-medium text-sm hover:bg-emerald-600 transition-all flex items-center gap-2 mx-auto"
                       >
                         <RotateCcw size={18} />
                         Rejouer
@@ -4994,7 +4038,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
 
         {/* Reverse Practice Modal: translation → French */}
         {isReverseModalOpen && (
-          <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-md z-[200] flex items-center justify-center p-4 sm:p-6">
+          <div className="fixed inset-0 bg-ink/55 backdrop-blur-md z-[200] flex items-center justify-center p-4 sm:p-6">
             <motion.div
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
@@ -5006,8 +4050,8 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                     <Languages size={24} />
                   </div>
                   <div>
-                    <h3 className="text-xl font-bold text-slate-900">Rappel actif</h3>
-                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">
+                    <h3 className="font-serif text-2xl font-medium text-slate-900">Rappel actif</h3>
+                    <p className="text-xs text-slate-500">
                       {reverseSessionOver ? 'Session terminée' : `${currentLangObj.flag} → 🇫🇷 · Mot ${reverseSession.done + 1} sur ${reverseLimit}`}
                     </p>
                   </div>
@@ -5034,7 +4078,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                     <CheckCircle2 size={32} />
                   </div>
                   <div>
-                    <p className="text-3xl font-black text-slate-900">{Math.round((reverseSession.correct / Math.max(1, reverseSession.done)) * 100)}%</p>
+                    <p className="text-3xl font-serif text-slate-900">{Math.round((reverseSession.correct / Math.max(1, reverseSession.done)) * 100)}%</p>
                     <p className="text-sm text-slate-500 mt-1">{reverseSession.correct} / {reverseSession.done} mots retrouvés</p>
                   </div>
                   {comboMode === 'reverse' ? (
@@ -5045,7 +4089,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                         setComboMode('match');
                         startMatchGame();
                       }}
-                      className="w-full py-3.5 bg-indigo-600 text-white rounded-2xl font-bold text-sm uppercase tracking-widest hover:bg-indigo-700 active:scale-[0.98] transition-all shadow-lg shadow-indigo-100 flex items-center justify-center gap-2"
+                      className="w-full py-3.5 bg-ink text-white rounded-full font-medium text-sm hover:bg-ink-2 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
                     >
                       <Grid2X2 size={16} />
                       Continuer : Relier les mots
@@ -5053,7 +4097,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                   ) : (
                     <button
                       onClick={startReversePractice}
-                      className="w-full py-3.5 bg-purple-600 text-white rounded-2xl font-bold text-sm uppercase tracking-widest hover:bg-purple-700 active:scale-[0.98] transition-all shadow-lg shadow-purple-100 flex items-center justify-center gap-2"
+                      className="w-full py-3.5 bg-purple-600 text-white rounded-full font-medium text-sm hover:bg-purple-700 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
                     >
                       <Sparkles size={16} />
                       Nouvelle session
@@ -5063,7 +4107,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
               ) : reverseWord && (
               <div className="p-8 flex flex-col items-center gap-6 text-center">
                 <p className="text-[10px] font-bold uppercase text-purple-400 tracking-widest">Comment dit-on en français ?</p>
-                <h3 className="text-3xl sm:text-4xl font-black text-slate-900 tracking-tight break-words">
+                <h3 className="text-3xl sm:text-4xl font-serif font-normal text-slate-900 tracking-tight break-words">
                   {reverseWord.translation}
                 </h3>
 
@@ -5120,7 +4164,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
 
         {/* Quiz Modal: French word + 4 translation choices */}
         {isQuizModalOpen && (
-          <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-md z-[200] flex items-center justify-center p-4 sm:p-6">
+          <div className="fixed inset-0 bg-ink/55 backdrop-blur-md z-[200] flex items-center justify-center p-4 sm:p-6">
             <motion.div
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
@@ -5132,8 +4176,8 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                     <CheckCircle2 size={24} />
                   </div>
                   <div>
-                    <h3 className="text-xl font-bold text-slate-900">Quiz</h3>
-                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">
+                    <h3 className="font-serif text-2xl font-medium text-slate-900">Quiz</h3>
+                    <p className="text-xs text-slate-500">
                       {quizSessionOver ? 'Session terminée' : `Mot ${quizSession.done + 1} sur ${EXERCISE_SESSION_SIZE}`}
                     </p>
                   </div>
@@ -5160,7 +4204,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                     <CheckCircle2 size={32} />
                   </div>
                   <div>
-                    <p className="text-3xl font-black text-slate-900">{Math.round((quizSession.correct / Math.max(1, quizSession.done)) * 100)}%</p>
+                    <p className="text-3xl font-serif text-slate-900">{Math.round((quizSession.correct / Math.max(1, quizSession.done)) * 100)}%</p>
                     <p className="text-sm text-slate-500 mt-1">{quizSession.correct} / {quizSession.done} bonnes réponses</p>
                   </div>
                   {comboMode === 'quiz' ? (
@@ -5171,7 +4215,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                         setComboMode('typing');
                         startTypingActivity(5);
                       }}
-                      className="w-full py-3.5 bg-amber-500 text-white rounded-2xl font-bold text-sm uppercase tracking-widest hover:bg-amber-600 active:scale-[0.98] transition-all shadow-lg shadow-amber-100 flex items-center justify-center gap-2"
+                      className="w-full py-3.5 bg-amber-500 text-white rounded-full font-medium text-sm hover:bg-amber-600 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
                     >
                       <Keyboard size={16} />
                       Continuer : Écrivez le mot
@@ -5179,7 +4223,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                   ) : (
                     <button
                       onClick={startQuizGame}
-                      className="w-full py-3.5 bg-indigo-600 text-white rounded-2xl font-bold text-sm uppercase tracking-widest hover:bg-indigo-700 active:scale-[0.98] transition-all shadow-lg shadow-indigo-100 flex items-center justify-center gap-2"
+                      className="w-full py-3.5 bg-ink text-white rounded-full font-medium text-sm hover:bg-ink-2 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
                     >
                       <Sparkles size={16} />
                       Nouvelle session
@@ -5189,7 +4233,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
               ) : quizWord && (
               <div className="p-8 flex flex-col items-center gap-6">
                 <div className="flex items-center gap-3">
-                  <h3 className="text-3xl sm:text-4xl font-black text-slate-900 tracking-tight break-words text-center">
+                  <h3 className="text-3xl sm:text-4xl font-serif font-normal text-slate-900 tracking-tight break-words text-center">
                     {getWordWithArticle(quizWord.word, quizWord.gender, quizWord.isPlural)}
                   </h3>
                   <button
@@ -5246,7 +4290,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                     initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
                     onClick={() => advanceQuiz(false)}
-                    className="w-full py-3.5 bg-indigo-600 text-white rounded-2xl font-bold text-sm uppercase tracking-widest hover:bg-indigo-700 active:scale-[0.98] transition-all shadow-lg shadow-indigo-100"
+                    className="w-full py-3.5 bg-ink text-white rounded-full font-medium text-sm hover:bg-ink-2 active:scale-[0.98] transition-all"
                   >
                     Suivant
                   </motion.button>
@@ -5259,7 +4303,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
 
         {/* Typing Modal: type the French word from its translation */}
         {isTypingModalOpen && (
-          <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-md z-[200] flex items-center justify-center p-4 sm:p-6">
+          <div className="fixed inset-0 bg-ink/55 backdrop-blur-md z-[200] flex items-center justify-center p-4 sm:p-6">
             <motion.div
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
@@ -5271,8 +4315,8 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                     <Keyboard size={24} />
                   </div>
                   <div>
-                    <h3 className="text-xl font-bold text-slate-900">Écrivez le mot</h3>
-                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">
+                    <h3 className="font-serif text-2xl font-medium text-slate-900">Écrivez le mot</h3>
+                    <p className="text-xs text-slate-500">
                       {typingSessionOver ? 'Session terminée' : `Mot ${typingSession.done + 1} sur ${typingLimit}`}
                     </p>
                   </div>
@@ -5299,7 +4343,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                     <CheckCircle2 size={32} />
                   </div>
                   <div>
-                    <p className="text-3xl font-black text-slate-900">{Math.round((typingSession.correct / Math.max(1, typingSession.done)) * 100)}%</p>
+                    <p className="text-3xl font-serif text-slate-900">{Math.round((typingSession.correct / Math.max(1, typingSession.done)) * 100)}%</p>
                     <p className="text-sm text-slate-500 mt-1">{typingSession.correct} / {typingSession.done} mots écrits correctement</p>
                   </div>
                   {comboMode === 'typing' ? (
@@ -5311,7 +4355,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                         openTextExercise();
                         generateStoryExercise();
                       }}
-                      className="w-full py-3.5 bg-indigo-600 text-white rounded-2xl font-bold text-sm uppercase tracking-widest hover:bg-indigo-700 active:scale-[0.98] transition-all shadow-lg shadow-indigo-100 flex items-center justify-center gap-2"
+                      className="w-full py-3.5 bg-ink text-white rounded-full font-medium text-sm hover:bg-ink-2 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
                     >
                       <FileText size={16} />
                       Continuer : Phrases à compléter
@@ -5319,7 +4363,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                   ) : (
                     <button
                       onClick={startTypingActivity}
-                      className="w-full py-3.5 bg-amber-500 text-white rounded-2xl font-bold text-sm uppercase tracking-widest hover:bg-amber-600 active:scale-[0.98] transition-all shadow-lg shadow-amber-100 flex items-center justify-center gap-2"
+                      className="w-full py-3.5 bg-amber-500 text-white rounded-full font-medium text-sm hover:bg-amber-600 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
                     >
                       <Sparkles size={16} />
                       Nouvelle session
@@ -5329,7 +4373,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
               ) : typingWord && (
               <div className="p-8 flex flex-col items-center gap-5 text-center">
                 <p className="text-[10px] font-bold uppercase text-amber-500 tracking-widest">Écrivez en français :</p>
-                <h3 className="text-3xl font-black text-slate-900 tracking-tight break-words">
+                <h3 className="text-3xl font-serif font-normal text-slate-900 tracking-tight break-words">
                   {typingWord.translation}
                 </h3>
 
@@ -5381,7 +4425,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                     </div>
                     <button
                       onClick={() => nextTypingWord(false)}
-                      className="w-full py-3.5 bg-indigo-600 text-white rounded-2xl font-bold text-sm uppercase tracking-widest hover:bg-indigo-700 active:scale-[0.98] transition-all shadow-lg shadow-indigo-100"
+                      className="w-full py-3.5 bg-ink text-white rounded-full font-medium text-sm hover:bg-ink-2 active:scale-[0.98] transition-all"
                     >
                       Suivant
                     </button>
@@ -5392,7 +4436,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                   <button
                     onClick={checkTypingAnswer}
                     disabled={!typingInput.trim()}
-                    className={`w-full py-3.5 rounded-2xl font-bold text-sm uppercase tracking-widest transition-all shadow-lg ${
+                    className={`w-full py-3.5 rounded-full font-medium text-sm transition-all shadow-lg ${
                       typingInput.trim()
                         ? 'bg-amber-500 text-white hover:bg-amber-600 active:scale-[0.98] shadow-amber-100'
                         : 'bg-slate-100 text-slate-400 shadow-none cursor-not-allowed'
@@ -5409,7 +4453,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
 
         {/* Compose Modal: write a sentence with the word, AI checks it */}
         {isComposeModalOpen && (
-          <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-md z-[200] flex items-center justify-center p-4 sm:p-6">
+          <div className="fixed inset-0 bg-ink/55 backdrop-blur-md z-[200] flex items-center justify-center p-4 sm:p-6">
             <motion.div
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
@@ -5421,8 +4465,8 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                     <Edit2 size={24} />
                   </div>
                   <div>
-                    <h3 className="text-xl font-bold text-slate-900">Composez une phrase</h3>
-                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">
+                    <h3 className="font-serif text-2xl font-medium text-slate-900">Composez une phrase</h3>
+                    <p className="text-xs text-slate-500">
                       {composeSessionOver ? 'Session terminée' : `Mot ${composeSession.done + 1} sur ${composeLimit}`}
                     </p>
                   </div>
@@ -5449,7 +4493,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                     <CheckCircle2 size={32} />
                   </div>
                   <div>
-                    <p className="text-3xl font-black text-slate-900">{Math.round((composeSession.correct / Math.max(1, composeSession.done)) * 100)}%</p>
+                    <p className="text-3xl font-serif text-slate-900">{Math.round((composeSession.correct / Math.max(1, composeSession.done)) * 100)}%</p>
                     <p className="text-sm text-slate-500 mt-1">{composeSession.correct} / {composeSession.done} phrases réussies</p>
                   </div>
                   {comboMode === 'compose' ? (
@@ -5460,7 +4504,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                         setComboMode(null);
                         setIsComboSummaryOpen(true);
                       }}
-                      className="w-full py-3.5 bg-gradient-to-br from-indigo-500 to-purple-500 text-white rounded-2xl font-bold text-sm uppercase tracking-widest active:scale-[0.98] transition-all shadow-lg shadow-indigo-100 flex items-center justify-center gap-2"
+                      className="w-full py-3.5 bg-apricot text-terracotta-deep rounded-full font-medium text-sm active:scale-[0.98] transition-all flex items-center justify-center gap-2"
                     >
                       <Zap size={16} />
                       Voir le bilan
@@ -5468,7 +4512,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                   ) : (
                     <button
                       onClick={startComposeActivity}
-                      className="w-full py-3.5 bg-rose-500 text-white rounded-2xl font-bold text-sm uppercase tracking-widest hover:bg-rose-600 active:scale-[0.98] transition-all shadow-lg shadow-rose-100 flex items-center justify-center gap-2"
+                      className="w-full py-3.5 bg-rose-500 text-white rounded-full font-medium text-sm hover:bg-rose-600 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
                     >
                       <Sparkles size={16} />
                       Nouvelle session
@@ -5480,7 +4524,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                 <div className="text-center space-y-1">
                   <p className="text-[10px] font-bold uppercase text-rose-500 tracking-widest">Écrivez une phrase avec :</p>
                   <div className="flex items-center justify-center gap-2">
-                    <h3 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight break-words">
+                    <h3 className="text-2xl sm:text-3xl font-serif font-normal text-slate-900 tracking-tight break-words">
                       {getWordWithArticle(composeWord.word, composeWord.gender, composeWord.isPlural)}
                     </h3>
                     <button
@@ -5523,7 +4567,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                     </div>
                     <button
                       onClick={nextComposeWord}
-                      className="w-full py-3.5 bg-indigo-600 text-white rounded-2xl font-bold text-sm uppercase tracking-widest hover:bg-indigo-700 active:scale-[0.98] transition-all shadow-lg shadow-indigo-100"
+                      className="w-full py-3.5 bg-ink text-white rounded-full font-medium text-sm hover:bg-ink-2 active:scale-[0.98] transition-all"
                     >
                       Mot suivant
                     </button>
@@ -5535,7 +4579,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                     <button
                       onClick={skipComposeWord}
                       disabled={composeChecking}
-                      className="px-4 py-3.5 rounded-2xl border-2 border-slate-200 text-slate-500 font-bold text-xs uppercase tracking-widest hover:bg-slate-50 hover:border-slate-300 active:scale-[0.98] transition-all shrink-0 disabled:opacity-40 flex items-center gap-1.5"
+                      className="px-4 py-3.5 rounded-full border-2 border-slate-200 text-slate-500 font-medium text-xs hover:bg-slate-50 hover:border-slate-300 active:scale-[0.98] transition-all shrink-0 disabled:opacity-40 flex items-center gap-1.5"
                       title="Passer ce mot — il reviendra plus tard"
                     >
                       <ChevronRight size={16} />
@@ -5544,7 +4588,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                     <button
                       onClick={checkComposeSentence}
                       disabled={composeChecking || composeInput.trim().length < 3}
-                      className={`flex-1 py-3.5 rounded-2xl font-bold text-sm uppercase tracking-widest transition-all shadow-lg flex items-center justify-center gap-2 ${
+                      className={`flex-1 py-3.5 rounded-full font-medium text-sm transition-all shadow-lg flex items-center justify-center gap-2 ${
                         composeChecking
                           ? 'bg-rose-300 text-white cursor-wait'
                           : composeInput.trim().length >= 3
@@ -5576,7 +4620,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
           const totalDone = phases.reduce((s, p) => s + comboResults[p.key].total, 0);
           const overallPct = Math.round((totalCorrect / Math.max(1, totalDone)) * 100);
           return (
-            <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-md z-[200] flex items-center justify-center p-4 sm:p-6">
+            <div className="fixed inset-0 bg-ink/55 backdrop-blur-md z-[200] flex items-center justify-center p-4 sm:p-6">
               <motion.div
                 initial={{ scale: 0.95, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
@@ -5584,12 +4628,12 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
               >
                 <div className="p-6 border-b border-slate-100 flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <div className="p-2 bg-gradient-to-br from-indigo-500 to-purple-500 text-white rounded-xl">
+                    <div className="p-2 bg-apricot text-terracotta-deep rounded-xl">
                       <Zap size={24} />
                     </div>
                     <div>
-                      <h3 className="text-xl font-bold text-slate-900">Session complète</h3>
-                      <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">{totalDone} mots au total</p>
+                      <h3 className="font-serif text-2xl font-medium text-slate-900">Session complète</h3>
+                      <p className="text-xs text-slate-500">{totalDone} mots au total</p>
                     </div>
                   </div>
                   <button
@@ -5623,7 +4667,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
 
                   <button
                     onClick={() => { setIsComboSummaryOpen(false); startComboSession(); }}
-                    className="w-full py-3.5 bg-gradient-to-br from-indigo-500 to-purple-500 text-white rounded-2xl font-bold text-sm uppercase tracking-widest active:scale-[0.98] transition-all shadow-lg shadow-indigo-100 flex items-center justify-center gap-2"
+                    className="w-full py-3.5 bg-apricot text-terracotta-deep rounded-full font-medium text-sm active:scale-[0.98] transition-all flex items-center justify-center gap-2"
                   >
                     <Zap size={16} />
                     Nouvelle session complète
@@ -5634,334 +4678,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
           );
         })()}
 
-        {/* Statistics Modal */}
-        {isStatsModalOpen && (() => {
-          const days: { key: string; label: string; cards: number; exercises: number }[] = [];
-          for (let i = 13; i >= 0; i--) {
-            const d = new Date();
-            d.setDate(d.getDate() - i);
-            const key = dayKey(d);
-            days.push({
-              key,
-              label: `${d.getDate()}/${d.getMonth() + 1}`,
-              cards: activityLog[key] || 0,
-              exercises: exerciseLog[key] || 0,
-            });
-          }
-          const maxVal = Math.max(1, ...days.map(d => Math.max(d.cards, d.exercises)));
-          const totalCards = days.reduce((s, d) => s + d.cards, 0);
-          const totalEx = days.reduce((s, d) => s + d.exercises, 0);
-          const ps = progressStats;
-          const fmtDate = (ts: number) => new Date(ts).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
-          const maxStage = Math.max(1, ...ps.stages.map(s => s.count));
-          const seenPct = ps.total > 0 ? Math.round((ps.seenCount / ps.total) * 100) : 0;
-
-          return (
-            <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-md z-[200] flex items-center justify-center p-4 sm:p-6">
-              <motion.div
-                initial={{ scale: 0.95, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl flex flex-col overflow-hidden max-h-[92vh]"
-              >
-                <div className="p-6 border-b border-slate-100 flex items-center justify-between shrink-0">
-                  <div className="flex items-center gap-3">
-                    <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
-                      <BarChart3 size={24} />
-                    </div>
-                    <div>
-                      <h3 className="text-xl font-bold text-slate-900">Statistiques</h3>
-                      <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">
-                        {ps.total} mots · {seenPct}% déjà vus
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => setIsStatsModalOpen(false)}
-                    className="p-2 hover:bg-slate-100 rounded-full text-slate-400 transition-colors"
-                  >
-                    <X size={20} />
-                  </button>
-                </div>
-
-                <div className="p-6 space-y-7 overflow-y-auto">
-                  <div className="grid grid-cols-4 gap-2.5 text-center">
-                    <div className="p-3 bg-slate-50 rounded-2xl">
-                      <p className="text-xl font-black text-slate-900">{ps.total}</p>
-                      <p className="text-[9px] font-bold uppercase tracking-widest text-slate-400">Mots</p>
-                    </div>
-                    <div className="p-3 bg-indigo-50 rounded-2xl">
-                      <p className="text-xl font-black text-indigo-600">{ps.seenCount}</p>
-                      <p className="text-[9px] font-bold uppercase tracking-widest text-indigo-400">Déjà vus</p>
-                    </div>
-                    <div className="p-3 bg-emerald-50 rounded-2xl">
-                      <p className="text-xl font-black text-emerald-600">{masteredCount}</p>
-                      <p className="text-[9px] font-bold uppercase tracking-widest text-emerald-400">Appris</p>
-                    </div>
-                    <div className="p-3 bg-orange-50 rounded-2xl">
-                      <p className="text-xl font-black text-orange-500">🔥{streak}</p>
-                      <p className="text-[9px] font-bold uppercase tracking-widest text-orange-400">Jours</p>
-                    </div>
-                  </div>
-
-                  {/* Where every word sits on the interval ladder */}
-                  <div className="space-y-3">
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Répartition par intervalle</p>
-                    <div className="space-y-1.5">
-                      {ps.stages.map(s => (
-                        <div key={s.label} className="flex items-center gap-3">
-                          <span className="w-16 text-[10px] font-bold uppercase tracking-widest text-slate-500 text-right shrink-0">
-                            {s.label}
-                          </span>
-                          <div className="flex-1 h-5 bg-slate-50 rounded-lg overflow-hidden">
-                            <div
-                              className={`h-full ${s.color} rounded-lg transition-all`}
-                              style={{ width: `${(s.count / maxStage) * 100}%`, minWidth: s.count > 0 ? '4px' : '0' }}
-                            />
-                          </div>
-                          <span className="w-10 text-xs font-black text-slate-700 text-right shrink-0">{s.count}</span>
-                        </div>
-                      ))}
-                    </div>
-                    <p className="text-[10px] text-slate-400 leading-snug">
-                      Chaque mot monte l'échelle 1 → 3 → 7 → 14 → 30 jours, puis devient « Appris ».
-                      Une erreur dans une activité le fait redescendre d'un cran.
-                    </p>
-                  </div>
-
-                  {/* Mastery projection: how many words will be learned, and by when */}
-                  {(() => {
-                    const ranges: { days: 30 | 90 | 180 | 365; label: string }[] = [
-                      { days: 30, label: '1 mois' },
-                      { days: 90, label: '3 mois' },
-                      { days: 180, label: '6 mois' },
-                      { days: 365, label: '1 an' },
-                    ];
-                    const pts = ps.forecast.slice(0, forecastRange);
-                    const W = 320, H = 110;
-                    const xAt = (i: number) => pts.length > 1 ? (i / (pts.length - 1)) * W : 0;
-                    const yAt = (v: number) => H - (v / Math.max(1, ps.total)) * H;
-                    const line = (key: 'seen' | 'mastered') =>
-                      pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${xAt(i).toFixed(1)},${yAt(p[key]).toFixed(1)}`).join(' ');
-                    const area = (key: 'seen' | 'mastered') => `${line(key)} L${W},${H} L0,${H} Z`;
-
-                    const last = pts[pts.length - 1];
-                    const pctOf = (n: number) => ps.total > 0 ? Math.round((n / ps.total) * 100) : 0;
-                    // Milestones inside the simulated year, regardless of the zoom selected
-                    const milestones = [
-                      { label: '3 mois', idx: 89 },
-                      { label: '6 mois', idx: 179 },
-                      { label: '1 an', idx: 364 },
-                    ].map(m => ({ ...m, f: ps.forecast[Math.min(m.idx, ps.forecast.length - 1)] }));
-
-                    return (
-                      <div className="space-y-3">
-                        <div className="flex items-baseline justify-between gap-3 flex-wrap">
-                          <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Progression prévue</p>
-                          <span className="text-[10px] font-bold text-emerald-600">
-                            {last?.mastered ?? 0} / {ps.total} appris ({pctOf(last?.mastered ?? 0)}%)
-                          </span>
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                          {ranges.map(r => (
-                            <button
-                              key={r.days}
-                              onClick={() => setForecastRange(r.days)}
-                              className={`flex-1 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-widest transition-all ${
-                                forecastRange === r.days
-                                  ? 'bg-indigo-600 text-white shadow-sm'
-                                  : 'bg-slate-50 text-slate-400 hover:bg-slate-100'
-                              }`}
-                            >
-                              {r.label}
-                            </button>
-                          ))}
-                        </div>
-
-                        <div className="relative">
-                          <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="w-full h-32 rounded-xl bg-slate-50/60">
-                            <line x1="0" y1={H} x2={W} y2={H} stroke="rgb(203 213 225)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
-                            <path d={area('seen')} fill="rgb(199 210 254)" opacity="0.55" />
-                            <path d={area('mastered')} fill="rgb(167 243 208)" opacity="0.75" />
-                            <path d={line('seen')} fill="none" stroke="rgb(99 102 241)" strokeWidth="2" vectorEffect="non-scaling-stroke" />
-                            <path d={line('mastered')} fill="none" stroke="rgb(16 185 129)" strokeWidth="2" vectorEffect="non-scaling-stroke" />
-                          </svg>
-                          <span className="absolute top-1 left-2 text-[9px] font-bold text-slate-400">{ps.total}</span>
-                          <span className="absolute bottom-1 left-2 text-[9px] font-bold text-slate-400">0</span>
-                          <div className="flex justify-between mt-1 px-1">
-                            <span className="text-[9px] font-bold text-slate-400">aujourd'hui</span>
-                            <span className="text-[9px] font-bold text-slate-400">{last ? fmtDate(last.ts) : ''}</span>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-4 flex-wrap">
-                          <span className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-widest text-slate-500">
-                            <span className="w-2.5 h-2.5 bg-emerald-400 rounded-sm inline-block" /> Appris
-                          </span>
-                          <span className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-widest text-slate-500">
-                            <span className="w-2.5 h-2.5 bg-indigo-300 rounded-sm inline-block" /> Vus au moins une fois
-                          </span>
-                        </div>
-
-                        {/* The direct answer: where you land at 3 / 6 / 12 months */}
-                        <div className="grid grid-cols-3 gap-2.5 pt-1">
-                          {milestones.map(m => (
-                            <div key={m.label} className="p-3 bg-slate-50 rounded-2xl text-center">
-                              <p className="text-[9px] font-bold uppercase tracking-widest text-slate-400">Dans {m.label}</p>
-                              <p className="text-xl font-black text-emerald-600 mt-1">{m.f?.mastered ?? 0}</p>
-                              <p className="text-[9px] font-bold uppercase tracking-widest text-slate-400">
-                                appris · {pctOf(m.f?.mastered ?? 0)}%
-                              </p>
-                              <p className="text-[9px] text-indigo-400 font-bold mt-1">{m.f?.seen ?? 0} vus</p>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  })()}
-
-                  {/* Plain-language timeline answer */}
-                  <div className="p-4 bg-indigo-50/60 border border-indigo-100 rounded-2xl space-y-2">
-                    <p className="text-sm text-slate-700 leading-relaxed">
-                      {ps.allMasteredDayIdx !== null
-                        ? <>En révisant chaque jour, vos <span className="font-bold">{ps.total} mots</span> seront tous appris vers le{' '}
-                            <span className="font-bold text-emerald-600">
-                              {new Date(ps.forecast[ps.allMasteredDayIdx].ts).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}
-                            </span>{' '}
-                            — dans {Math.round((ps.allMasteredDayIdx + 1) / 30)} mois.
-                          </>
-                        : <>Au rythme actuel ({DAILY_REVIEW_LIMIT} cartes et {DAILY_NEW_LIMIT} nouveaux mots par jour),
-                            vos {ps.total} mots ne seront pas tous appris avant un an — à la fin de l'année vous en aurez{' '}
-                            <span className="font-bold text-emerald-600">
-                              {ps.forecast[ps.forecast.length - 1]?.mastered ?? 0}
-                            </span>.
-                          </>}
-                    </p>
-                    {ps.unseenCount > 0 && (
-                      <p className="text-xs text-slate-600">
-                        {ps.unseenCount} mots jamais vus
-                        {ps.allSeenDayIdx !== null
-                          ? <> — tous découverts vers le <span className="font-bold text-indigo-600">{fmtDate(ps.forecast[ps.allSeenDayIdx].ts)}</span>.</>
-                          : <> — plus de {ps.horizon} jours pour tous les découvrir.</>}
-                      </p>
-                    )}
-                    {overdueCount > 0 && (
-                      <p className="text-xs text-red-500 font-medium">
-                        ⏰ {overdueCount} révisions en retard — elles passent avant les nouveaux mots.
-                      </p>
-                    )}
-                    <p className="text-[10px] text-slate-400 leading-snug">
-                      Prévision optimiste : elle suppose que chaque révision réussit. Un jour sauté décale la courbe
-                      et fait grossir le retard — rouvrez cet écran pour la voir se recalculer.
-                    </p>
-                  </div>
-
-                  {/* Actual activity history */}
-                  <div className="space-y-3">
-                    <div className="flex items-baseline justify-between gap-3">
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Activité réelle (14 jours)</p>
-                      <span className="text-[10px] font-bold text-slate-400">{totalCards} cartes · {totalEx} exercices</span>
-                    </div>
-                    <div className="flex items-end justify-between gap-1 h-32 px-1">
-                      {days.map(d => (
-                        <div key={d.key} className="flex-1 flex flex-col items-center justify-end gap-0.5 h-full group relative">
-                          <div className="absolute -top-7 hidden group-hover:block bg-slate-800 text-white text-[9px] font-bold px-2 py-1 rounded-lg whitespace-nowrap z-10">
-                            {d.cards} cartes · {d.exercises} ex.
-                          </div>
-                          <div className="w-full flex items-end justify-center gap-[2px] flex-1">
-                            <div
-                              className="w-[40%] bg-indigo-400 rounded-t-sm min-h-[2px]"
-                              style={{ height: `${(d.cards / maxVal) * 100}%`, opacity: d.cards ? 1 : 0.15 }}
-                            />
-                            <div
-                              className="w-[40%] bg-emerald-400 rounded-t-sm min-h-[2px]"
-                              style={{ height: `${(d.exercises / maxVal) * 100}%`, opacity: d.exercises ? 1 : 0.15 }}
-                            />
-                          </div>
-                          <span className="text-[7px] font-bold text-slate-400 rotate-0">{d.label}</span>
-                        </div>
-                      ))}
-                    </div>
-                    <div className="flex items-center justify-center gap-4">
-                      <span className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-widest text-slate-500">
-                        <span className="w-2.5 h-2.5 bg-indigo-400 rounded-sm inline-block" /> Cartes
-                      </span>
-                      <span className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-widest text-slate-500">
-                        <span className="w-2.5 h-2.5 bg-emerald-400 rounded-sm inline-block" /> Exercices
-                      </span>
-                    </div>
-                    <p className="text-[10px] text-slate-400 leading-snug">
-                      L'historique démarre au moment où cette fonction a été ajoutée : les jours antérieurs
-                      apparaissent vides même si vous avez travaillé.
-                    </p>
-                  </div>
-                </div>
-              </motion.div>
-            </div>
-          );
-        })()}
       </AnimatePresence>
-
-      {/* Footer */}
-      <footer className="max-w-7xl mx-auto px-6 py-12 border-t border-slate-100">
-        <div className="flex flex-col md:flex-row items-center justify-between gap-8">
-          <div className="flex flex-col gap-4">
-            <div className="flex items-center gap-2 text-slate-400">
-              <Languages size={16} />
-              <span className="text-xs font-bold uppercase tracking-widest">Mon Vocabulaire Français-{currentLangObj.name}</span>
-            </div>
-            
-            <div className="relative group">
-              <select
-                value={targetLanguage}
-                onChange={(e) => confirmLanguageChange(e.target.value)}
-                className="appearance-none w-full md:w-48 pl-4 pr-10 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-[11px] font-bold text-slate-700 uppercase tracking-widest outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 transition-all cursor-pointer"
-              >
-                {languages.map(lang => (
-                  <option key={lang.id} value={lang.id}>
-                    {lang.flag} {lang.name}
-                  </option>
-                ))}
-              </select>
-              <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400 group-hover:text-indigo-500 transition-colors">
-                <ChevronDown size={14} />
-              </div>
-            </div>
-          </div>
-
-          {/* Central: Statistics */}
-          <div className="flex items-center gap-4">
-            <button
-              onClick={() => setIsStatsModalOpen(true)}
-              className="flex items-center gap-3 px-6 py-3 bg-indigo-50 text-indigo-600 rounded-2xl hover:bg-indigo-100 transition-all border-2 border-indigo-100 shadow-sm active:scale-95 font-bold text-xs uppercase tracking-widest"
-              title="Statistiques"
-            >
-              <BarChart3 size={20} />
-              Statistiques
-            </button>
-          </div>
-
-          <div className="flex flex-col items-center md:items-end gap-3 text-center md:text-right">
-            <p className="text-[10px] text-slate-400 font-medium italic mb-1">
-              "La langue est la clé de la culture."
-            </p>
-            <div className="flex items-center gap-4">
-              <div className="flex items-center gap-1">
-                <div className="w-2 h-2 rounded-full bg-emerald-500"></div>
-                <span className="text-[10px] font-bold uppercase text-slate-400">Local Storage Active</span>
-              </div>
-              <span className="text-[8px] font-bold text-slate-300 uppercase tracking-widest">v2.8.0</span>
-              <button 
-                onClick={handleHardReset} 
-                className="p-1 hover:bg-red-50 rounded text-red-300 hover:text-red-500 transition-colors"
-                title="Réinitialiser et mettre à jour l'application"
-              >
-                <RefreshCw size={10} />
-              </button>
-            </div>
-          </div>
-        </div>
-      </footer>
 
       {/* Translation Prompt Modal */}
       <AnimatePresence>
@@ -5972,7 +4689,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setIsTranslationPromptOpen(false)}
-              className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm"
+              className="absolute inset-0 bg-ink/40 backdrop-blur-sm"
             />
             <motion.div 
               initial={{ scale: 0.9, opacity: 0 }}
@@ -5983,7 +4700,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
               <div className="w-16 h-16 bg-indigo-50 text-indigo-600 rounded-2xl flex items-center justify-center mx-auto mb-6">
                 <RefreshCw size={32} />
               </div>
-              <h3 className="text-xl font-bold text-slate-900">Traduire la bibliothèque ?</h3>
+              <h3 className="font-serif text-2xl font-medium text-slate-900">Traduire la bibliothèque ?</h3>
               <p className="text-sm text-slate-500 mt-3 leading-relaxed">
                 Voulez-vous adapter vos <span className="font-bold text-indigo-600">{words.length} mots</span> pour le <span className="font-bold text-indigo-600">{languages.find(l => l.id === pendingTargetLang)?.name}</span> ?
               </p>
@@ -5997,7 +4714,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                     setPendingTargetLang(null);
                     translateLibrary(lang);
                   }}
-                  className="w-full py-4 bg-indigo-600 text-white rounded-2xl font-bold text-xs uppercase tracking-widest hover:bg-indigo-700 transition-all shadow-lg shadow-indigo-100"
+                  className="w-full py-4 bg-ink text-white rounded-full font-medium text-xs hover:bg-ink-2 transition-all"
                 >
                   Traduire tout maintenant
                 </button>
@@ -6007,7 +4724,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                     setIsTranslationPromptOpen(false);
                     setPendingTargetLang(null);
                   }}
-                  className="w-full py-3 bg-slate-50 text-slate-500 rounded-2xl font-bold text-xs uppercase tracking-widest hover:bg-slate-100 transition-all"
+                  className="w-full py-3 bg-slate-50 text-slate-500 rounded-full font-medium text-xs hover:bg-slate-100 transition-all"
                 >
                   Changer seulement la langue
                 </button>
@@ -6033,7 +4750,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[1000] flex items-center justify-center p-4"
+            className="fixed inset-0 bg-ink/40 backdrop-blur-sm z-[1000] flex items-center justify-center p-4"
           >
             <motion.div 
               initial={{ scale: 0.9, opacity: 0 }}
@@ -6044,7 +4761,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                 <Languages size={40} />
               </div>
               <div>
-                <h3 className="text-xl font-bold text-slate-900 mb-2">Traduction de la bibliothèque</h3>
+                <h3 className="font-serif text-2xl font-medium text-slate-900 mb-2">Traduction de la bibliothèque</h3>
                 <p className="text-sm text-slate-500 leading-relaxed">
                   Nous adaptons vos mots pour le <span className="font-bold text-indigo-600">{currentLangObj.name}</span>. 
                   Cela peut prendre quelques instants selon la taille de votre liste.

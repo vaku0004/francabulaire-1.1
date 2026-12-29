@@ -1,15 +1,175 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap');
+/* Fonts ship with the app (Latin + Cyrillic), nothing is fetched from Google */
+@import "@fontsource-variable/playfair-display/index.css";
+@import "@fontsource-variable/playfair-display/wght-italic.css";
+@import "@fontsource-variable/inter/index.css";
 @import "tailwindcss";
 
+/* ─────────────────────────────────────────────────────────────────────────
+   Francabulaire design tokens (source: the Stitch mockups + UI Kit).
+   1. Named tokens (ink, paper, terracotta, pastels) are used by the pages.
+   2. The stock Tailwind scales below are re-tuned to the same palette, so every
+      dialog written with slate/indigo/emerald… classes follows the new design.
+   ───────────────────────────────────────────────────────────────────────── */
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Playfair Display Variable", "Playfair Display", Georgia, "Times New Roman", serif;
+  --font-mono: ui-monospace, SFMono-Regular, monospace;
+
+  --color-paper: #f9f9ff;
+  --color-well: #f2f3fb;
+  --color-well-2: #ededf5;
+  --color-well-3: #e1e2ea;
+  --color-ink: #1f1f1f;
+  --color-ink-2: #33363c;
+  --color-cocoa: #564339;
+  --color-muted: #5f5f5a;
+  --color-line: #ddc1b4;
+  --color-terracotta: #9d4400;
+  --color-terracotta-deep: #652900;
+  --color-apricot: #f98743;
+  --color-apricot-soft: #ffb68f;
+  --color-apricot-pale: #ffdbca;
+  --color-danger: #ba1a1a;
+
+  --color-mint: #d9f0e8;
+  --color-lilac: #e6e2f8;
+  --color-skyblue: #dbeafe;
+  --color-ochre: #fce6af;
+  --color-sage: #e4f0d0;
+  --color-coral: #ffdacf;
+  --color-sand: #f3efe6;
+
+  --color-slate-50: #f6f6fc;
+  --color-slate-100: #ededf5;
+  --color-slate-200: #e1e2ea;
+  --color-slate-300: #b5b5bd;
+  --color-slate-400: #73737a;
+  --color-slate-500: #5d5e63;
+  --color-slate-600: #45474b;
+  --color-slate-700: #2e3036;
+  --color-slate-800: #26272b;
+  --color-slate-900: #1f1f1f;
+
+  --color-indigo-50: #fff3ec;
+  --color-indigo-100: #ffe4d6;
+  --color-indigo-200: #ffcdb2;
+  --color-indigo-300: #f7a878;
+  --color-indigo-400: #bd5614;
+  --color-indigo-500: #b04c05;
+  --color-indigo-600: #9d4400;
+  --color-indigo-700: #773200;
+
+  --color-purple-50: #f4f2fc;
+  --color-purple-100: #e6e2f8;
+  --color-purple-200: #d6cefa;
+  --color-purple-300: #b5a9ec;
+  --color-purple-400: #7d70bd;
+  --color-purple-500: #655aa0;
+  --color-purple-600: #524b7a;
+  --color-purple-700: #3b336a;
+  --color-violet-100: #e6e2f8;
+  --color-violet-700: #3b336a;
+
+  --color-emerald-50: #f1f7e5;
+  --color-emerald-100: #e4f0d0;
+  --color-emerald-200: #cfe3ab;
+  --color-emerald-300: #a5cc8a;
+  --color-emerald-400: #78c7a4;
+  --color-emerald-500: #2e8b57;
+  --color-emerald-600: #1a7440;
+  --color-emerald-700: #14532d;
+  --color-lime-100: #edf4dc;
+  --color-lime-400: #bcd48a;
+  --color-lime-700: #4e621f;
+  --color-teal-100: #d9f0e8;
+  --color-teal-700: #1e4d40;
+
+  --color-amber-50: #fef7e3;
+  --color-amber-100: #fce6af;
+  --color-amber-200: #f5d684;
+  --color-amber-300: #eec563;
+  --color-amber-400: #e8b23e;
+  --color-amber-500: #b27a10;
+  --color-amber-600: #7a5c12;
+  --color-amber-700: #5c4409;
+  --color-orange-50: #fff1e9;
+  --color-orange-100: #ffe0cf;
+  --color-orange-400: #f98743;
+  --color-orange-500: #c2580f;
+  --color-orange-600: #9d4400;
+
+  --color-red-50: #fff1ef;
+  --color-red-100: #ffdad6;
+  --color-red-200: #ffb9b1;
+  --color-red-300: #f0918a;
+  --color-red-400: #d5443c;
+  --color-red-500: #ba1a1a;
+  --color-red-600: #a01414;
+  --color-red-700: #7d0c0c;
+  --color-rose-50: #fff0eb;
+  --color-rose-100: #ffdacf;
+  --color-rose-300: #f3a692;
+  --color-rose-500: #a8452f;
+  --color-rose-600: #8a3826;
+  --color-pink-50: #fff0eb;
+  --color-pink-100: #ffdacf;
+  --color-pink-500: #a8452f;
+  --color-pink-600: #8a3826;
+  --color-fuchsia-100: #fbc0b1;
+  --color-fuchsia-700: #632214;
+
+  --color-blue-50: #eff6ff;
+  --color-blue-100: #dbeafe;
+  --color-blue-500: #33639c;
+  --color-blue-600: #1e4a80;
+  --color-sky-50: #eff6ff;
+  --color-sky-100: #dbeafe;
+  --color-sky-200: #bcd7f8;
+  --color-sky-700: #1e4a80;
+
+  --shadow-soft: 0 12px 32px -4px rgb(34 36 40 / 0.06);
+  --shadow-deck: 0 12px 32px -4px rgb(34 36 40 / 0.1);
+  --shadow-float: 0 24px 56px -12px rgb(34 36 40 / 0.16), 0 6px 20px -4px rgb(34 36 40 / 0.05);
+  --shadow-chip: 0 2px 8px rgb(34 36 40 / 0.05);
+  --shadow-stamp: 0 14px 34px -6px rgb(249 135 67 / 0.38);
 }
 
 @layer base {
   body {
-    @apply bg-[#FDFCFB] text-slate-900 antialiased;
+    @apply bg-paper text-ink antialiased;
   }
+  button:not(:disabled),
+  select {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-terracotta);
+    outline-offset: 2px;
+  }
+}
+
+/* Small uppercase label used across the mockups */
+@utility eyebrow {
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@utility stamp-spin {
+  animation: stamp-spin 30s linear infinite;
+}
+
+@keyframes stamp-spin {
+  to { transform: rotate(360deg); }
 }
 
 .flashcard-inner {
@@ -24,4 +184,8 @@
 
 .animate-shake {
   animation: shake 0.4s ease-in-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stamp-spin { animation: none; }
 }
