@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
-  ArrowDown, Pause, X, GalleryHorizontalEnd, Volume2, Quote, Brain, Check, ArrowRight, Edit2, Trash2, Undo2, Plus, Search, RotateCcw, EyeOff,
+  ArrowDown, ArrowLeft, Pause, X, GalleryHorizontalEnd, Volume2, Quote, Brain, Check, Edit2, Trash2, Undo2, Plus, Search, RotateCcw, EyeOff,
 } from 'lucide-react';
 import { AppModel } from './model';
 import { useCardGestures } from './useCardGestures';
@@ -31,7 +31,7 @@ export default function PracticePage({ m }: { m: AppModel }) {
   const { turn, back } = useDeckTurn(w?.id, r.index);
   const tone = (place: number) => DECK[(turn + place) % DECK.length];
 
-  // A double click on "Je sais" must not land on "Mot suivant", which appears in the same spot
+  // A double click on "Je sais" must not land on the "next word" hint, which appears in the same spot
   const answeredAt = useRef(0);
   const answer = (c: 'known' | 'unknown') => { answeredAt.current = performance.now(); r.answer(c); };
   const next = () => { if (performance.now() - answeredAt.current > 350) r.next(); };
@@ -263,7 +263,14 @@ function Card({ m, w, back: fromBefore, answer, next }: {
           </div>
 
           {r.revealed ? (
-            <Answer onClick={next} cls="w-full bg-ink text-white hover:bg-ink-2">Mot suivant<ArrowDown size={17} className="hidden sm:block" /><ArrowRight size={17} className="sm:hidden" /></Answer>
+            // No big button: scrolling (or a swipe) is the way on. The hint stays clickable for a mouse
+            // without a wheel and for screen readers, and keeps the height of the buttons it replaces.
+            <button data-card-end onClick={next} aria-label="Mot suivant" className="group w-full min-h-12 flex items-center justify-center gap-2 text-[13px] text-cocoa hover:text-ink transition-colors">
+              <ArrowDown size={16} className="hidden sm:block text-terracotta motion-safe:animate-bounce" />
+              <ArrowLeft size={16} className="sm:hidden text-terracotta" />
+              <span className="hidden sm:inline">Faites défiler pour le mot suivant</span>
+              <span className="sm:hidden">Balayez pour le mot suivant</span>
+            </button>
           ) : (
             <div data-card-end className="grid grid-cols-2 gap-3 sm:gap-4">
               <Answer onClick={() => answer('unknown')} cls="bg-white border border-ink hover:bg-well-2"><X size={17} className="text-danger" />Je ne sais pas</Answer>
@@ -272,12 +279,10 @@ function Card({ m, w, back: fromBefore, answer, next }: {
           )}
 
           <p className="hidden md:flex items-center justify-center gap-2.5 mt-5 short:mt-3 text-[11px] text-muted">
-            {r.revealed && <span>Faites défiler sur la carte ou :</span>}
             {(r.revealed ? [['Espace', 'Mot suivant']] : [['1', 'Je ne sais pas'], ['2', 'Je sais']]).concat(r.index > 0 ? [['←', 'Mot précédent']] : []).map(([k, l]) => (
               <span key={k} className="flex items-center gap-1.5"><kbd className="px-1.5 py-0.5 rounded bg-well-2 text-ink font-mono text-[10px]">{k}</kbd>{l}</span>
             ))}
           </p>
-          {r.revealed && <p className="md:hidden mt-3 text-center text-[11px] text-muted">ou balayez la carte vers la gauche</p>}
         </div>
       </div>
     </motion.div>
