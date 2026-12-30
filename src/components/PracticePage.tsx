@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Pause, X, GalleryHorizontalEnd, Volume2, Quote, Brain, Check, ArrowRight, Edit2, Trash2, Plus, Search, RotateCcw, EyeOff,
@@ -6,11 +6,28 @@ import {
 import { AppModel } from './model';
 import { btn, cx, Eyebrow, fmt, kindOf, MEMORY, Stamp } from './ui';
 
+// The deck's colours, front card first, then clockwise through the fan: right, far right, far left,
+// left. Each new word moves one step: the card on the right comes forward, the old one goes left.
+const DECK = ['bg-ochre', 'bg-sage', 'bg-skyblue', 'bg-coral', 'bg-mint'];
+
+function useDeckTurn(wordId: string | undefined) {
+  const [turn, setTurn] = useState(0);
+  const last = useRef(wordId);
+  useEffect(() => {
+    if (!wordId || wordId === last.current) return;
+    if (last.current) setTurn(t => t + 1);
+    last.current = wordId;
+  }, [wordId]);
+  return turn;
+}
+
 const INNER_PILL = 'px-3.5 py-1 rounded-full text-[11px] font-semibold tracking-wide';
 
 export default function PracticePage({ m }: { m: AppModel }) {
   const { review: r } = m;
   const w = r.active ? r.word : undefined;
+  const turn = useDeckTurn(w?.id);
+  const tone = (place: number) => DECK[(turn + place) % DECK.length];
 
   // Shortcuts shown under the card: 1/2 to answer, 1/2/3 to check yourself, Space for the next word
   useEffect(() => {
@@ -78,13 +95,13 @@ export default function PracticePage({ m }: { m: AppModel }) {
       {/* Fanned deck */}
       <div className="relative flex justify-center pb-10 md:pb-24">
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none select-none" aria-hidden="true">
-          <Fan cls="bg-coral h-[92%] -rotate-3 md:-rotate-[10deg] -translate-x-1 md:-translate-x-14 translate-y-3" />
-          <Fan cls="bg-mint h-[96%] -rotate-2 md:-rotate-[5deg] md:-translate-x-7 translate-y-1" />
-          <Fan cls="bg-skyblue h-[90%] rotate-3 md:rotate-[11deg] translate-x-1 md:translate-x-14 translate-y-4" />
-          <Fan cls="bg-sage h-[95%] rotate-2 md:rotate-[6deg] md:translate-x-7 translate-y-1" />
+          <Fan cls={cx(tone(3), "h-[92%] -rotate-3 md:-rotate-[10deg] -translate-x-1 md:-translate-x-14 translate-y-3")} />
+          <Fan cls={cx(tone(4), "h-[96%] -rotate-2 md:-rotate-[5deg] md:-translate-x-7 translate-y-1")} />
+          <Fan cls={cx(tone(2), "h-[90%] rotate-3 md:rotate-[11deg] translate-x-1 md:translate-x-14 translate-y-4")} />
+          <Fan cls={cx(tone(1), "h-[95%] rotate-2 md:rotate-[6deg] md:translate-x-7 translate-y-1")} />
         </div>
 
-        <div className="relative z-10 w-full max-w-3xl bg-ochre p-3 sm:p-6 rounded-[28px] shadow-float">
+        <div className={cx('relative z-10 w-full max-w-3xl p-3 sm:p-6 rounded-[28px] shadow-float transition-colors duration-500', tone(0))}>
           <AnimatePresence>
             {r.justMastered && (
               <motion.div
@@ -131,7 +148,7 @@ export default function PracticePage({ m }: { m: AppModel }) {
 }
 
 const Fan = ({ cls }: { cls: string }) => (
-  <div className={cx('absolute w-full max-w-3xl rounded-[28px] shadow-deck', cls)} />
+  <div className={cx('absolute w-full max-w-3xl rounded-[28px] shadow-deck transition-colors duration-500', cls)} />
 );
 
 function Card({ m, w }: { m: AppModel; w: NonNullable<AppModel['review']['word']>; key?: React.Key }) {
@@ -155,8 +172,8 @@ function Card({ m, w }: { m: AppModel; w: NonNullable<AppModel['review']['word']
           <span className={cx(INNER_PILL, 'bg-apricot/35 text-terracotta-deep')} title={stage.title}>{stage.label}</span>
         </div>
         <div className="flex items-center">
-          <button onClick={() => m.edit(w)} title="Modifier ce mot" aria-label="Modifier ce mot" className="p-2 rounded-full text-[#7a6021] hover:bg-white/70"><Edit2 size={16} /></button>
-          <button onClick={() => m.remove(w.id)} title="Supprimer ce mot de la base" aria-label="Supprimer ce mot" className="p-2 rounded-full text-[#7a6021] hover:bg-white/70 hover:text-danger"><Trash2 size={16} /></button>
+          <button onClick={() => m.edit(w)} title="Modifier ce mot" aria-label="Modifier ce mot" className="p-2 rounded-full text-cocoa hover:bg-white/70"><Edit2 size={16} /></button>
+          <button onClick={() => m.remove(w.id)} title="Supprimer ce mot de la base" aria-label="Supprimer ce mot" className="p-2 rounded-full text-cocoa hover:bg-white/70 hover:text-danger"><Trash2 size={16} /></button>
         </div>
       </div>
 
