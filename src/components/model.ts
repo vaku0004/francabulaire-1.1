@@ -76,8 +76,14 @@ export interface AppModel {
     justMastered: string | null;
     /** Days until the next review if the answer is right */
     nextDays: number;
+    /** The grade already saved for this card; null until it is answered */
+    given: ReviewGrade | null;
+    /** Answers the card: grades it and reveals the solution */
     answer: (c: 'known' | 'unknown') => void;
-    grade: (g: ReviewGrade) => void;
+    /** Replaces the grade of a card that was already answered */
+    correct: (g: ReviewGrade) => void;
+    next: () => void;
+    previous: () => void;
     pause: () => void;
     resume: () => void;
     more: () => void;

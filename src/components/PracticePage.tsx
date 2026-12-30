@@ -1,24 +1,26 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
-  Pause, X, GalleryHorizontalEnd, Volume2, Quote, Brain, Check, ArrowRight, Edit2, Trash2, Plus, Search, RotateCcw, EyeOff,
+  ArrowDown, Pause, X, GalleryHorizontalEnd, Volume2, Quote, Brain, Check, ArrowRight, Edit2, Trash2, Undo2, Plus, Search, RotateCcw, EyeOff,
 } from 'lucide-react';
 import { AppModel } from './model';
-import { btn, cx, Eyebrow, fmt, kindOf, MEMORY, Stamp } from './ui';
+import { useCardGestures } from './useCardGestures';
+import { btn, Correction, cx, Eyebrow, fmt, kindOf, MEMORY, Stamp } from './ui';
 
 // The deck's colours, front card first, then clockwise through the fan: right, far right, far left,
 // left. Each new word moves one step: the card on the right comes forward, the old one goes left.
 const DECK = ['bg-ochre', 'bg-sage', 'bg-skyblue', 'bg-coral', 'bg-mint'];
 
-function useDeckTurn(wordId: string | undefined) {
-  const [turn, setTurn] = useState(0);
-  const last = useRef(wordId);
+function useDeckTurn(wordId: string | undefined, index: number) {
+  const [state, setState] = useState({ turn: 0, back: false });
+  const last = useRef({ wordId, index });
   useEffect(() => {
-    if (!wordId || wordId === last.current) return;
-    if (last.current) setTurn(t => t + 1);
-    last.current = wordId;
-  }, [wordId]);
-  return turn;
+    if (!wordId || wordId === last.current.wordId) return;
+    const back = index < last.current.index;
+    if (last.current.wordId) setState(s => ({ turn: s.turn + (back ? DECK.length - 1 : 1), back }));
+    last.current = { wordId, index };
+  }, [wordId, index]);
+  return state;
 }
 
 const INNER_PILL = 'px-3.5 py-1 rounded-full text-[11px] font-semibold tracking-wide';
@@ -26,21 +28,28 @@ const INNER_PILL = 'px-3.5 py-1 rounded-full text-[11px] font-semibold tracking-
 export default function PracticePage({ m }: { m: AppModel }) {
   const { review: r } = m;
   const w = r.active ? r.word : undefined;
-  const turn = useDeckTurn(w?.id);
+  const { turn, back } = useDeckTurn(w?.id, r.index);
   const tone = (place: number) => DECK[(turn + place) % DECK.length];
 
-  // Shortcuts shown under the card: 1/2 to answer, 1/2/3 to check yourself, Space for the next word
+  // A double click on "Je sais" must not land on "Mot suivant", which appears in the same spot
+  const answeredAt = useRef(0);
+  const answer = (c: 'known' | 'unknown') => { answeredAt.current = performance.now(); r.answer(c); };
+  const next = () => { if (performance.now() - answeredAt.current > 350) r.next(); };
+  const canPrevious = !!w && r.index > 0;
+
+  const card = useRef<HTMLDivElement>(null);
+  useCardGestures(card, { enabled: !!w && !r.blocked, canNext: !!w && r.revealed, canPrevious, next, previous: r.previous });
+
+  // Shortcuts shown under the card
   useEffect(() => {
     if (!w || r.blocked) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
       const el = e.target as HTMLElement;
       if (el.closest('input, textarea, select, [contenteditable]')) return;
-      const run = !r.revealed
-        ? { '1': () => r.answer('unknown'), '2': () => r.answer('known') }[e.key]
-        : r.commit === 'known'
-          ? { '1': () => r.grade('forgotten'), '2': () => r.grade('almost'), '3': () => r.grade('remembered') }[e.key]
-          : { ' ': () => r.grade('forgotten') }[e.key];
+      const run = e.key === 'ArrowLeft' ? (canPrevious ? r.previous : undefined)
+        : r.revealed ? { ' ': next, ArrowRight: next }[e.key]
+          : { '1': () => answer('unknown'), '2': () => answer('known') }[e.key];
       if (!run || (e.key === ' ' && el.closest('button, a'))) return;
       e.preventDefault();
       run();
@@ -74,17 +83,17 @@ export default function PracticePage({ m }: { m: AppModel }) {
       </div>
 
       {/* Title */}
-      <div className="sm:pt-2 pb-5 md:pb-10 flex items-end justify-between gap-6">
+      <div className={cx('sm:pt-2 pb-5 md:pb-10 flex items-end justify-between gap-6', w && 'short:pt-0 short:pb-4')}>
         <div className="max-w-2xl">
-          <Eyebrow className="hidden sm:flex text-terracotta">Cabinet d’étude linguistique • Mémorisation active</Eyebrow>
-          <h1 className="sm:mt-2 font-serif text-[32px] leading-10 md:text-[56px] md:leading-[64px] tracking-tight">
+          <Eyebrow className={cx('hidden sm:flex text-terracotta', w && 'short:hidden')}>Cabinet d’étude linguistique • Mémorisation active</Eyebrow>
+          <h1 className={cx('sm:mt-2 font-serif text-[32px] leading-10 md:text-[56px] md:leading-[64px] tracking-tight', w && 'short:mt-0 short:text-[34px] short:leading-10')}>
             Pratique &amp; <span className="italic text-cocoa">Mémorisation.</span>
           </h1>
-          <p className="hidden sm:block mt-2 max-w-2xl text-[15px] md:text-[17px] leading-7 text-cocoa">
-            Assimilation active par répétition espacée : répondez d’abord, vérifiez ensuite.
+          <p className={cx('hidden sm:block mt-2 max-w-2xl text-[15px] md:text-[17px] leading-7 text-cocoa', w && 'short:hidden')}>
+            Assimilation active par répétition espacée : répondez d’abord, puis passez au mot suivant.
           </p>
         </div>
-        <Stamp solid text="Cartes révisées aujourd’hui • Séance quotidienne • " className="hidden md:flex">
+        <Stamp solid text="Cartes révisées aujourd’hui • Séance quotidienne • " className={cx('hidden md:flex', w && 'short:hidden')}>
           <span className="text-center text-terracotta-deep">
             <span className="block font-serif text-4xl leading-[26px] pt-2">∗</span>
             <span className="block text-[11px] font-semibold">{m.daily.reviewedToday} / {m.daily.totalToday}</span>
@@ -101,7 +110,7 @@ export default function PracticePage({ m }: { m: AppModel }) {
           <Fan cls={cx(tone(1), "h-[95%] rotate-2 md:rotate-[6deg] md:translate-x-7 translate-y-1")} />
         </div>
 
-        <div className={cx('relative z-10 w-full max-w-3xl p-3 sm:p-6 rounded-[28px] shadow-float transition-colors duration-500', tone(0))}>
+        <div ref={card} className={cx('relative z-10 w-full max-w-3xl p-3 sm:p-6 short:p-4 touch-pan-y rounded-[28px] shadow-float transition-colors duration-500', tone(0))}>
           <AnimatePresence>
             {r.justMastered && (
               <motion.div
@@ -113,7 +122,7 @@ export default function PracticePage({ m }: { m: AppModel }) {
               </motion.div>
             )}
           </AnimatePresence>
-          {w ? <Card key={w.id} m={m} w={w} /> : <Idle m={m} />}
+          {w ? <Card key={w.id} m={m} w={w} back={back} answer={answer} next={next} /> : <Idle m={m} />}
         </div>
       </div>
 
@@ -151,7 +160,10 @@ const Fan = ({ cls }: { cls: string }) => (
   <div className={cx('absolute w-full max-w-3xl rounded-[28px] shadow-deck transition-colors duration-500', cls)} />
 );
 
-function Card({ m, w }: { m: AppModel; w: NonNullable<AppModel['review']['word']>; key?: React.Key }) {
+function Card({ m, w, back: fromBefore, answer, next }: {
+  m: AppModel; w: NonNullable<AppModel['review']['word']>; back: boolean;
+  answer: (c: 'known' | 'unknown') => void; next: () => void; key?: React.Key;
+}) {
   const { review: r } = m;
   // From the third review on, the card is turned around: translation first, French to recall
   const reverse = (w.review_count ?? 0) >= 2;
@@ -162,28 +174,34 @@ function Card({ m, w }: { m: AppModel; w: NonNullable<AppModel['review']['word']
   const exampleTr = m.exampleTranslation(w);
   const isInflected = !!w.infinitive && m.normalize(w.infinitive) !== m.normalize(w.word);
   const stage = m.stage(w);
+  // The saved word knows its new date; the card itself shows the word as it was when dealt
+  const saved = m.words.find(x => x.id === w.id);
+  const inDays = saved ? Math.max(1, Math.round((saved.next_review_at - Date.now()) / 86_400_000)) : 1;
+  const due = inDays === 1 ? 'demain' : `dans ${inDays} jours`;
 
   return (
-    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
-      <div className="mb-3 sm:mb-4 px-1 flex items-center justify-between gap-2">
+    <motion.div initial={{ opacity: 0, y: fromBefore ? -28 : 28 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28, ease: 'easeOut' }}>
+      <div className="mb-3 sm:mb-4 short:mb-2.5 px-1 flex items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className={cx(INNER_PILL, 'bg-white/80')}>CARTE {r.index + 1} / {r.length}</span>
           {w.cefr && <span className={cx(INNER_PILL, 'bg-white/60 text-cocoa')} title="Niveau CECRL">{w.cefr}</span>}
           <span className={cx(INNER_PILL, 'bg-apricot/35 text-terracotta-deep')} title={stage.title}>{stage.label}</span>
         </div>
         <div className="flex items-center">
+          {r.index > 0 && <button onClick={r.previous} title="Mot précédent" aria-label="Mot précédent" className="p-2 rounded-full text-cocoa hover:bg-white/70"><Undo2 size={16} /></button>}
           <button onClick={() => m.edit(w)} title="Modifier ce mot" aria-label="Modifier ce mot" className="p-2 rounded-full text-cocoa hover:bg-white/70"><Edit2 size={16} /></button>
           <button onClick={() => m.remove(w.id)} title="Supprimer ce mot de la base" aria-label="Supprimer ce mot" className="p-2 rounded-full text-cocoa hover:bg-white/70 hover:text-danger"><Trash2 size={16} /></button>
         </div>
       </div>
 
-      <div className="bg-white rounded-2xl p-5 sm:p-10 shadow-soft">
+      {/* A steady height keeps the buttons under the cursor from one word to the next */}
+      <div className="bg-white rounded-2xl p-5 sm:p-10 short:px-6 short:py-5 shadow-soft flex flex-col min-h-[430px] sm:min-h-[610px] short:min-h-[464px]">
         <div className="flex items-center justify-between gap-3">
           <Eyebrow className="text-terracotta !font-semibold">{kindOf(w)}</Eyebrow>
           <span className="text-[11px] font-medium text-muted bg-well px-2.5 py-0.5 rounded-full whitespace-nowrap">{reverse ? `${m.lang.name} → Français` : `Français → ${m.lang.name}`}</span>
         </div>
 
-        <h2 className={cx('mt-4 sm:mt-6 font-serif tracking-tight break-words', front.length > 45 ? 'text-[26px] leading-9 sm:text-[34px] sm:leading-[44px]' : front.length > 22 ? 'text-[32px] leading-10 sm:text-[44px] sm:leading-[52px]' : 'text-[40px] leading-[48px] sm:text-[56px] sm:leading-[64px]')}>
+        <h2 className={cx('mt-4 sm:mt-6 short:mt-3 font-serif tracking-tight break-words', front.length > 45 ? 'text-[26px] leading-9 sm:text-[34px] sm:leading-[44px] short:text-[26px] short:leading-9' : front.length > 22 ? 'text-[32px] leading-10 sm:text-[44px] sm:leading-[52px] short:text-[34px] short:leading-11' : 'text-[40px] leading-[48px] sm:text-[56px] sm:leading-[64px] short:text-[42px] short:leading-[50px]')}>
           {front}
         </h2>
         {frenchVisible && isInflected && (
@@ -191,10 +209,10 @@ function Card({ m, w }: { m: AppModel; w: NonNullable<AppModel['review']['word']
         )}
 
         {/* Listening bar: silent while the French word is still the question */}
-        <div className="mt-4 sm:mt-6 flex items-center gap-4 p-3 sm:p-4 bg-sand rounded-xl">
+        <div className="mt-4 sm:mt-6 short:mt-3 flex items-center gap-4 p-3 sm:p-4 short:p-2.5 bg-sand rounded-xl">
           {frenchVisible ? (
             <>
-              <button onClick={() => m.speak(m.withArticle(w))} aria-label="Écouter la prononciation" className={cx('w-11 h-11 rounded-full flex items-center justify-center shrink-0 shadow-chip transition-colors', m.isSpeaking ? 'bg-terracotta text-white' : 'bg-white text-terracotta hover:bg-terracotta hover:text-white')}>
+              <button onClick={() => m.speak(m.withArticle(w))} aria-label="Écouter la prononciation" className={cx('w-11 h-11 short:w-9 short:h-9 rounded-full flex items-center justify-center shrink-0 shadow-chip transition-colors', m.isSpeaking ? 'bg-terracotta text-white' : 'bg-white text-terracotta hover:bg-terracotta hover:text-white')}>
                 <Volume2 size={20} />
               </button>
               <div className="min-w-0">
@@ -207,20 +225,20 @@ function Card({ m, w }: { m: AppModel; w: NonNullable<AppModel['review']['word']
             </>
           ) : (
             <>
-              <span className="w-11 h-11 rounded-full bg-white text-muted flex items-center justify-center shrink-0"><EyeOff size={18} /></span>
+              <span className="w-11 h-11 short:w-9 short:h-9 rounded-full bg-white text-muted flex items-center justify-center shrink-0"><EyeOff size={18} /></span>
               <p className="text-[13px] text-cocoa">Retrouvez le mot français, puis écoutez-le.</p>
             </>
           )}
         </div>
 
-        <div className="mt-4 sm:mt-6" aria-live="polite">
+        <div className="mt-4 sm:mt-6 short:mt-3" aria-live="polite">
           {r.revealed ? (
-            <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="font-serif text-2xl sm:text-[28px] leading-snug text-terracotta break-words">« {back} »</motion.p>
+            <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="font-serif text-2xl sm:text-[28px] short:text-2xl leading-snug text-terracotta break-words">« {back} »</motion.p>
           ) : (
             <p className="hidden sm:block text-[15px] leading-6 text-cocoa">Tentez de formuler la réponse mentalement avant d’évaluer votre niveau de certitude.</p>
           )}
           {example && frenchVisible && (
-            <div className="mt-4 p-4 bg-sand rounded-xl flex items-start gap-3">
+            <div className="mt-4 short:mt-2.5 p-4 short:py-2.5 bg-sand rounded-xl flex items-start gap-3">
               <Quote size={18} className="text-terracotta shrink-0 mt-1" />
               <div className="flex-1 min-w-0">
                 <p className="font-serif italic text-[17px] leading-7">« {example} »</p>
@@ -231,37 +249,35 @@ function Card({ m, w }: { m: AppModel; w: NonNullable<AppModel['review']['word']
           )}
         </div>
 
-        {/* Answer */}
-        <div className="mt-5 sm:mt-8">
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 mb-4">
-            <p className="flex items-center gap-1.5 text-[13px] font-medium">
-              <Brain size={17} className="text-terracotta" />
-              {!r.revealed ? (reverse ? 'Connaissez-vous le mot français ?' : 'Connaissez-vous la traduction ?') : r.commit === 'known' ? 'Votre réponse était-elle juste ?' : 'À revoir demain'}
-            </p>
-            {r.commit !== 'unknown' && <p className="text-[11px] text-muted">Bonne réponse : prochain rappel dans <b className="text-terracotta">{r.nextDays} {r.nextDays > 1 ? 'jours' : 'jour'}</b></p>}
+        {/* Answer: one click, already saved. Then only a correction if needed, and on to the next word */}
+        <div className="mt-auto pt-3 sm:pt-8 short:pt-4 max-sm:sticky max-sm:bottom-[68px] max-sm:pb-3 max-sm:-mb-3 max-sm:bg-white">
+          <div className="min-h-8 mb-3 short:mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+            {r.revealed ? (
+              <>
+                <Correction given={r.given} commit={r.commit} correct={r.correct} className="-ml-1" />
+                <p className="hidden sm:block text-[11px] text-muted" aria-live="polite">Prochain rappel : <b className="text-terracotta">{due}</b></p>
+              </>
+            ) : (
+              <p className="flex items-center gap-1.5 text-[13px] font-medium"><Brain size={17} className="text-terracotta" />{reverse ? 'Connaissez-vous le mot français ?' : 'Connaissez-vous la traduction ?'}</p>
+            )}
           </div>
 
-          {!r.revealed ? (
-            <div className="max-sm:sticky max-sm:bottom-[76px] max-sm:py-2 max-sm:bg-white grid grid-cols-2 gap-3 sm:gap-4">
-              <Answer onClick={() => r.answer('unknown')} cls="bg-white hover:bg-well-2 shadow-[0_4px_16px_rgb(34_36_40/0.1)]"><X size={17} className="text-danger" />Je ne sais pas</Answer>
-              <Answer onClick={() => r.answer('known')} cls="bg-ink text-white hover:bg-ink-2 shadow-[0_8px_24px_-4px_rgb(34_36_40/0.3)]"><Check size={17} className="text-apricot" />Je sais</Answer>
-            </div>
-          ) : r.commit === 'known' ? (
-            <div className="max-sm:sticky max-sm:bottom-[76px] max-sm:py-2 max-sm:bg-white grid grid-cols-3 gap-2 sm:gap-4">
-              <Answer onClick={() => r.grade('forgotten')} cls="bg-white hover:bg-well-2 shadow-[0_4px_16px_rgb(34_36_40/0.1)]"><X size={17} className="text-danger" />Non</Answer>
-              <Answer onClick={() => r.grade('almost')} cls="bg-ochre hover:bg-amber-200">Presque</Answer>
-              <Answer onClick={() => r.grade('remembered')} cls="bg-ink text-white hover:bg-ink-2"><Check size={17} className="text-apricot" />Oui</Answer>
-            </div>
+          {r.revealed ? (
+            <Answer onClick={next} cls="w-full bg-ink text-white hover:bg-ink-2">Mot suivant<ArrowDown size={17} className="hidden sm:block" /><ArrowRight size={17} className="sm:hidden" /></Answer>
           ) : (
-            <Answer onClick={() => r.grade('forgotten')} cls="max-sm:sticky max-sm:bottom-[84px] w-full bg-ink text-white hover:bg-ink-2">Mot suivant<ArrowRight size={17} /></Answer>
+            <div data-card-end className="grid grid-cols-2 gap-3 sm:gap-4">
+              <Answer onClick={() => answer('unknown')} cls="bg-white border border-ink hover:bg-well-2"><X size={17} className="text-danger" />Je ne sais pas</Answer>
+              <Answer onClick={() => answer('known')} cls="bg-ink border border-ink text-white hover:bg-ink-2"><Check size={17} className="text-apricot" />Je sais</Answer>
+            </div>
           )}
 
-          <p className="hidden md:flex items-center justify-center gap-2.5 mt-5 text-[11px] text-muted">
-            Raccourcis :
-            {(!r.revealed ? [['1', 'Je ne sais pas'], ['2', 'Je sais']] : r.commit === 'known' ? [['1', 'Non'], ['2', 'Presque'], ['3', 'Oui']] : [['Espace', 'Mot suivant']]).map(([k, l]) => (
+          <p className="hidden md:flex items-center justify-center gap-2.5 mt-5 short:mt-3 text-[11px] text-muted">
+            {r.revealed && <span>Faites défiler sur la carte ou :</span>}
+            {(r.revealed ? [['Espace', 'Mot suivant']] : [['1', 'Je ne sais pas'], ['2', 'Je sais']]).concat(r.index > 0 ? [['←', 'Mot précédent']] : []).map(([k, l]) => (
               <span key={k} className="flex items-center gap-1.5"><kbd className="px-1.5 py-0.5 rounded bg-well-2 text-ink font-mono text-[10px]">{k}</kbd>{l}</span>
             ))}
           </p>
+          {r.revealed && <p className="md:hidden mt-3 text-center text-[11px] text-muted">ou balayez la carte vers la gauche</p>}
         </div>
       </div>
     </motion.div>
@@ -269,7 +285,7 @@ function Card({ m, w }: { m: AppModel; w: NonNullable<AppModel['review']['word']
 }
 
 const Answer = ({ onClick, cls, children }: { onClick: () => void; cls: string; children: React.ReactNode }) => (
-  <button onClick={onClick} className={cx('min-h-12 px-3 py-3 rounded-full text-[13px] font-medium flex items-center justify-center gap-2 transition-all active:scale-[0.98]', cls)}>{children}</button>
+  <button data-card-end onClick={onClick} className={cx('min-h-12 px-3 py-3 rounded-full text-[13px] font-medium flex items-center justify-center gap-2 transition-all active:scale-[0.98]', cls)}>{children}</button>
 );
 
 function Idle({ m }: { m: AppModel }) {

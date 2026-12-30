@@ -148,6 +148,9 @@
   }
 }
 
+/* Laptop windows too short for the full-size flashcard */
+@custom-variant short (@media (min-width: 640px) and (max-height: 920px));
+
 /* Small uppercase label used across the mockups */
 @utility eyebrow {
   font-size: 11px;

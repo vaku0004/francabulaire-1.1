@@ -805,10 +805,11 @@ Règles importantes :
   }, [activityLog, exerciseLog]);
   const [forecastRange, setForecastRange] = useState<30 | 90 | 180 | 365>(90);
   const [currentReviewIndex, setCurrentReviewIndex] = useState(0);
-  const [showTranslation, setShowTranslation] = useState(false);
-  // Commit-before-reveal: the learner declares "I know / I don't know" BEFORE seeing the answer,
-  // then verifies against it. Grading after the reveal alone invites the illusion of knowing.
-  const [cardCommit, setCardCommit] = useState<'known' | 'unknown' | null>(null);
+  // Commit-before-reveal: the learner declares "I know / I don't know" BEFORE seeing the answer.
+  // That click is also the grade, saved at once; the revealed card then only offers a correction.
+  // `before` is the word as it was before this answer, so a correction replaces the grade instead
+  // of stacking a second one on top of it.
+  const [answers, setAnswers] = useState<Record<string, { before: Word; commit: 'known' | 'unknown'; grade: ReviewGrade }>>({});
   const [justMastered, setJustMastered] = useState<string | null>(null);
   
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
@@ -1537,6 +1538,8 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
     e.preventDefault();
     if (!editingWord) return;
     setWords(prev => prev.map(w => w.id === editingWord.id ? editingWord : w));
+    // Show the new text on the card too, keeping its place on the ladder (it decides the card's direction)
+    setSessionQueue(prev => prev.map(w => (w.id === editingWord.id ? { ...editingWord, review_count: w.review_count, status: w.status } : w)));
     setEditingWord(null);
   };
 
@@ -1950,8 +1953,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
   const startReview = () => {
     setSessionQueue([...reviewQueue]);
     setCurrentReviewIndex(0);
-    setShowTranslation(false);
-    setCardCommit(null);
+    setAnswers({});
     setIsReviewing(true);
   };
 
@@ -1959,8 +1961,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
     setIsReviewing(false);
     setSessionQueue([]);
     setCurrentReviewIndex(0);
-    setShowTranslation(false);
-    setCardCommit(null);
+    setAnswers({});
     setReviewPaused(pausedByUser);
   };
 
@@ -2387,8 +2388,6 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
       else {
         setSessionQueue(next);
         setCurrentReviewIndex(ci => Math.min(ci, next.length - 1));
-        setShowTranslation(false);
-        setCardCommit(null);
       }
     }
   };
@@ -2631,22 +2630,28 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
     };
   };
 
-  const handleReview = (grade: ReviewGrade) => {
+  // Grade the card on screen, or change the grade already given to it
+  const gradeCard = (grade: ReviewGrade, commit: 'known' | 'unknown') => {
     if (!currentWord || !isReviewing) return;
+    const live = words.find(w => w.id === currentWord.id);
+    const given = answers[currentWord.id];
+    if (!live || given?.grade === grade) return;
 
-    const updatedWords = words.map(w => (w.id === currentWord.id ? applyGrade(w, grade) : w));
-
-    setWords(updatedWords);
-    setShowTranslation(false);
-    setCardCommit(null);
-    recordActivity();
-
-    if (currentReviewIndex + 1 < sessionQueue.length) {
-      setCurrentReviewIndex(prev => prev + 1);
-    } else {
-      stopReview();
-    }
+    const before = given?.before ?? live;
+    if (given) setJustMastered(null);
+    const { next_review_at, status, review_count, last_grade, last_reviewed_at, first_reviewed_at } = applyGrade(before, grade);
+    setWords(prev => prev.map(w => (w.id === live.id
+      ? { ...w, next_review_at, status, review_count, last_grade, last_reviewed_at, first_reviewed_at } : w)));
+    setAnswers(prev => ({ ...prev, [live.id]: { before, commit, grade } }));
+    if (!given) recordActivity();
   };
+
+  const nextCard = () => {
+    if (!currentWord || !answers[currentWord.id]) return; // no skipping ahead without an answer
+    if (currentReviewIndex + 1 < sessionQueue.length) setCurrentReviewIndex(currentReviewIndex + 1);
+    else stopReview();
+  };
+  const previousCard = () => setCurrentReviewIndex(i => Math.max(0, i - 1));
 
   const handleBulkAdd = async () => {
     if (!bulkText.trim()) return;
@@ -2804,6 +2809,7 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
     { key: 'combo', title: 'Session complète', desc: 'Les 6 activités à la suite, 55 mots', icon: Zap, tone: 'bg-ink text-white', start: startComboSession },
   ];
 
+  const currentAnswer = currentWord ? answers[currentWord.id] : undefined;
   const model: AppModel = {
     page, go, lang: currentLangObj, isRussian: targetLanguage === 'Russe',
     words: langWords, streak, memory, daily: dailyStats, overdueCount, heldBackCount,
@@ -2814,12 +2820,15 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
       word: currentWord,
       index: currentReviewIndex,
       length: sessionQueue.length,
-      revealed: showTranslation,
-      commit: cardCommit,
+      revealed: !!currentAnswer,
+      commit: currentAnswer?.commit ?? null,
+      given: currentAnswer?.grade ?? null,
       justMastered,
       nextDays: stepDays(currentWord?.review_count ?? 0),
-      answer: (c) => { setCardCommit(c); setShowTranslation(true); },
-      grade: handleReview,
+      answer: (c) => { if (!currentAnswer) gradeCard(c === 'known' ? 'remembered' : 'forgotten', c); },
+      correct: (g) => { if (currentAnswer) gradeCard(g, currentAnswer.commit); },
+      next: nextCard,
+      previous: previousCard,
       pause: () => stopReview(true),
       resume: () => { setReviewPaused(false); if (!isReviewing && reviewQueue.length > 0) startReview(); },
       more: () => { setBonusCards(b => b + 20); setReviewPaused(false); },
@@ -2834,7 +2843,8 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
     normalize: normalizeWord,
     stage: wordStage,
     nextReview: nextReviewLabel,
-    edit: setEditingWord,
+    // The session holds copies: always edit the live word, or saving would undo a grade just given
+    edit: (w) => setEditingWord(words.find(x => x.id === w.id) ?? w),
     remove: (id) => handleDeleteWord(id),
     openImport: () => setIsUploadModalOpen(true),
     exportCsv, dayKey,
@@ -3550,8 +3560,6 @@ Réponds UNIQUEMENT avec un JSON brut, sans markdown :
                         } else {
                           setSessionQueue(next);
                           setCurrentReviewIndex(ci => Math.min(idx < ci ? ci - 1 : ci, next.length - 1));
-                          setShowTranslation(false);
-                          setCardCommit(null);
                         }
                       }
                     }

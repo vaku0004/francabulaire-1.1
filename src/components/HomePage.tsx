@@ -4,7 +4,7 @@ import {
   Lightbulb, Check, X, Star, ChevronRight, Layers, Download, BrainCircuit, Plus, Eye,
 } from 'lucide-react';
 import { AppModel } from './model';
-import { Bars, btn, cx, fmt, kindOf, MEMORY, Stamp } from './ui';
+import { Bars, btn, Correction, cx, fmt, kindOf, MEMORY, Stamp } from './ui';
 
 const DAY = 86_400_000;
 
@@ -223,7 +223,7 @@ export default function HomePage({ m }: { m: AppModel }) {
 }
 
 function sessionLine(m: AppModel) {
-  const left = m.review.active ? m.review.length - m.review.index : m.queueLength;
+  const left = m.review.active ? m.review.length - m.review.index - (m.review.revealed ? 1 : 0) : m.queueLength;
   if (left > 0) return `${left} ${left > 1 ? 'cartes vous attendent' : 'carte vous attend'}.${m.overdueCount ? ` ${m.overdueCount} révisions en retard.` : ''}`;
   if (m.heldBackCount > 0) return `Limite du jour atteinte, ${m.heldBackCount} mots attendent encore.`;
   return m.memory.total ? 'Tous vos mots sont révisés pour le moment.' : 'Ajoutez un premier mot depuis le dictionnaire.';
@@ -322,17 +322,11 @@ function ActiveCard({ m, start }: { m: AppModel; start: () => void }) {
             <button onClick={() => r.answer('unknown')} className={PILL.no}><X size={15} className="text-danger" />Je ne sais pas</button>
             <button onClick={() => r.answer('known')} className={PILL.yes}><Check size={15} />Je sais</button>
           </div>
-        ) : r.commit === 'known' ? (
-          <>
-            <p className="text-center text-[11px] text-muted">Votre réponse était-elle juste ?</p>
-            <div className="grid grid-cols-3 gap-2">
-              <button onClick={() => r.grade('forgotten')} className={PILL.no}>Non</button>
-              <button onClick={() => r.grade('almost')} className={cx(PILL.base, 'bg-ochre hover:bg-amber-200')}>Presque</button>
-              <button onClick={() => r.grade('remembered')} className={PILL.yes}>Oui</button>
-            </div>
-          </>
         ) : (
-          <button onClick={() => r.grade('forgotten')} className={cx(PILL.base, 'w-full bg-ink text-white hover:bg-ink-2')}>Mot suivant<ArrowRight size={15} /></button>
+          <>
+            <Correction given={r.given} commit={r.commit} correct={r.correct} className="justify-center" />
+            <button onClick={r.next} className={cx(PILL.base, 'w-full bg-ink text-white hover:bg-ink-2')}>Mot suivant<ArrowRight size={15} /></button>
+          </>
         )}
         <button onClick={start} className={cx(PILL.base, 'w-full bg-well-2 hover:bg-well-3')}><Eye size={15} />Ouvrir la séance</button>
       </div>
@@ -342,7 +336,7 @@ function ActiveCard({ m, start }: { m: AppModel; start: () => void }) {
 
 const PILL = (() => {
   const base = 'min-h-10 px-2.5 py-2 rounded-full text-[13px] font-medium leading-tight transition-colors flex items-center justify-center gap-1.5 active:scale-[0.98]';
-  return { base, no: cx(base, 'bg-well-3 hover:bg-slate-200 text-ink'), yes: cx(base, 'bg-terracotta text-white hover:bg-terracotta-deep') };
+  return { base, no: cx(base, 'bg-white border border-ink hover:bg-well-2 text-ink'), yes: cx(base, 'bg-terracotta text-white hover:bg-terracotta-deep') };
 })();
 
 /** Bubble sizes follow the real counts (area ∝ words) */

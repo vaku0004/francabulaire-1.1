@@ -1,5 +1,5 @@
 import React, { useId } from 'react';
-import type { CefrLevel, Word } from '../types';
+import type { CefrLevel, ReviewGrade, Word } from '../types';
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
@@ -93,3 +93,28 @@ export const MEMORY = [
   { key: 'forgotten', label: 'Oubliés', bar: 'bg-danger', hex: '#ba1a1a' },
   { key: 'fresh', label: 'Nouveaux', bar: 'bg-[#c6c6cb]', hex: '#c6c6cb' },
 ] as const;
+
+/** After the reveal: the grade already saved, one click away from being corrected */
+export function Correction({ given, commit, correct, className }: {
+  given: ReviewGrade | null; commit: 'known' | 'unknown' | null; correct: (g: ReviewGrade) => void; className?: string;
+}) {
+  const options: [ReviewGrade, string][] = [
+    ['remembered', commit === 'known' ? 'Je savais' : 'En fait, je savais'],
+    ['almost', 'Presque'],
+    ['forgotten', commit === 'known' ? 'Je me suis trompée' : 'Je ne savais pas'],
+  ];
+  return (
+    <div role="group" aria-label="Corriger la réponse" className={cx('flex flex-wrap gap-1', className)}>
+      {options.map(([g, label]) => (
+        <button
+          key={g}
+          onClick={() => correct(g)}
+          aria-pressed={given === g}
+          className={cx('px-2 sm:px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors', given === g ? 'bg-well-3 text-ink' : 'text-cocoa underline decoration-line underline-offset-4 hover:bg-well-2 hover:text-ink')}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
